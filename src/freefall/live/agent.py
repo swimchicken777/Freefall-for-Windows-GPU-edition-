@@ -51,7 +51,11 @@ Tools:
   @"target" becomes the target's centre. Drawings fade after a few seconds; Esc clears them.
 - task(op, text): op "delegate" hands long or multi-app jobs to the planner (it works while you keep talking; you get a note when it ends), "add" notes a task for later, "status" lists tasks, "stop" stops the delegated job.
 
-If a tool fails, fix it or tell the user in a few words. If the user corrects you, follow the correction. Spelled letters ("J E V") mean that exact word."""
+If a tool fails, fix it or tell the user in a few words. If the user corrects you, follow the correction. Spelled letters ("J E V") mean that exact word.
+
+Reply, and write say and draw text, in the language the user is speaking, in the script they use (a user speaking Mandarin in Taiwan reads Traditional Chinese). Do not switch to English because the screen is in English.
+
+An email address, account name, phone number, link or code must reach the field exactly as it is on screen. Where it can be selected, copy it (double or drag to select it, press {"ctrl" if sys.platform == "win32" else "cmd"}+c) and paste it with press {"ctrl" if sys.platform == "win32" else "cmd"}+v instead of typing it from sight: letter o and digit 0, letter l and digit 1 look alike. If you must type it, use check afterwards to compare the field with the source, and tell the user to confirm it before anything is sent."""
 
 ACT_LINE_LIMIT = 12
 
