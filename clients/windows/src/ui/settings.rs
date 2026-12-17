@@ -1387,6 +1387,9 @@ extern "system" fn settings_wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam
                                     match ks.set(&target, &raw) {
                                         Ok(()) => {
                                             s.key_note = format!("Saved {target} key (DPAPI encrypted; restarting brain).");
+                                            // One key of any vendor is enough to start: an
+                                            // untouched default model follows the key.
+                                            s.settings.pick_first_working(&|vendor| ks.has(vendor));
                                             set_edit_string(s.key_edit, "");
                                         }
                                         Err(e) => {

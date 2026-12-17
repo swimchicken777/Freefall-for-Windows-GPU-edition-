@@ -305,6 +305,9 @@ pub enum CaptureScopeMode {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
+    /// The model this app picked from the saved keys (see
+    /// `pick_first_working`); empty when it never picked one.
+    pub provider_auto: String,
     pub mode: Mode,
     pub brain_url: String,
     pub provider: String,
@@ -370,6 +373,7 @@ impl Default for Settings {
             let_model_see_freefall: false,
             cursor_speed: "normal".into(),
             onboarded: false,
+            provider_auto: String::new(),
             capture_mode: CaptureScopeMode::Screen,
             private_app: String::new(),
             auto_start_brain: true,
@@ -392,7 +396,36 @@ impl Default for Settings {
     }
 }
 
+/// Each vendor's first model when its key is the one saved, as the Mac app's
+/// provider list (BrainLaunch.swift): OpenRouter first, then the others.
+const FIRST_MODELS: [(&str, &str); 5] = [
+    ("openrouter", DEFAULT_PROVIDER_SPEC),
+    ("openai", "openai:gpt-6-luna"),
+    ("anthropic", "anthropic:claude-haiku-5-5"),
+    ("gemini", "gemini:gemini-3.1-flash-lite"),
+    ("deepseek", "deepseek:deepseek-flash"),
+];
+
 impl Settings {
+    /// As the Mac app's first-model pick: while the model is still the
+    /// default (or one picked here before), use the first vendor that has a
+    /// saved key, so one key of any of them is enough to start. A model the
+    /// user chose is never changed. Returns whether the model changed.
+    pub fn pick_first_working(&mut self, has_key: &dyn Fn(&str) -> bool) -> bool {
+        let mine = self.provider == DEFAULT_PROVIDER_SPEC || (!self.provider_auto.is_empty() && self.provider == self.provider_auto);
+        if !mine {
+            return false;
+        }
+        let best = FIRST_MODELS.iter().find(|(vendor, _)| has_key(vendor)).map(|(_, spec)| *spec).unwrap_or(DEFAULT_PROVIDER_SPEC);
+        if best == self.provider {
+            return false;
+        }
+        self.provider = best.to_string();
+        self.provider_auto = if best == DEFAULT_PROVIDER_SPEC { String::new() } else { best.to_string() };
+        self.decider = super::local_model::decider_for(best, has_key("openai"));
+        true
+    }
+
     pub fn load(path: &Path) -> Self {
         let mut s: Self = std::fs::read_to_string(path)
             .ok()
@@ -505,7 +538,11 @@ impl AppState {
         let dir = data_dir();
         let settings_path = dir.join("settings.json");
         let history_path = dir.join("history.json");
-        let settings = Settings::load(&settings_path);
+        let mut settings = Settings::load(&settings_path);
+        let keys = super::dpapi_keys::KeyStore::default_store();
+        if settings.pick_first_working(&|vendor| keys.has(vendor)) {
+            settings.save(&settings_path);
+        }
         super::i18n::set(&settings.ui_language);
         let tasks = HistoryStore::load(&history_path);
         Self {
@@ -631,5 +668,25 @@ impl AppState {
             s.check = c.fb;
             self.save_history();
         }
+    }
+}
+
+#[cfg(test)]
+mod first_model_tests {
+    use super::*;
+
+    #[test]
+    fn one_saved_key_of_any_vendor_is_enough() {
+        let mut s = Settings::default();
+        assert!(!s.pick_first_working(&|_| false), "no key: the default stays");
+        assert!(s.pick_first_working(&|v| v == "openai"));
+        assert_eq!(s.provider, "openai:gpt-6-luna");
+        // The OpenRouter key arrives later: back to the default model.
+        assert!(s.pick_first_working(&|v| v == "openai" || v == "openrouter"));
+        assert_eq!(s.provider, DEFAULT_PROVIDER_SPEC);
+        // A model the user chose is left alone.
+        s.provider = "deepseek:deepseek-chat".into();
+        assert!(!s.pick_first_working(&|v| v == "openai"));
+        assert_eq!(s.provider, "deepseek:deepseek-chat");
     }
 }

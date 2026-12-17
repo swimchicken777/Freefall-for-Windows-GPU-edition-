@@ -359,7 +359,8 @@ RECOVERY_HINTS = {
     "open_not_found": "no app, folder or document has that name on this computer. Use the exact app name, or "
     "do the job in an app that is already open (for a file, use that app's own File > Open or Import).",
     "off_target_app": "this session is limited to one app, so another app or a folder cannot be opened. Do the "
-    "task inside the shared app, or tell the user with say what you need them to share.",
+    "task inside the shared app, or tell the user with say to choose that app in the app list of the ask window, or "
+    "to switch to Drive mode, which works across apps.",
     # Windows Background posts a click only to the part of the app that is
     # visible: a point another window covers is refused (not in upstream).
     "off_target_window": "that point is not on a visible part of the app (another window covers it, or it is "
