@@ -55,6 +55,7 @@ pub enum PopoverAction {
     ToggleLive,
     SetMode(Mode),
     CyclePrivateApp,
+    PickPrivateApp(String),
     StopTask,
     CopyAnswer,
     InsertAnswer,
@@ -372,7 +373,7 @@ fn compute_height(s: &PopoverSnapshot) -> i32 {
         h += 24;
     }
     if s.mode == Mode::Background || s.capture_mode == CaptureScopeMode::App {
-        h += 34;
+        h += 34 + app_menu_height() as i32;
     }
     if let Some(ref ans) = s.answer {
         h += 80 + answer_body_height(ans);
@@ -511,14 +512,46 @@ fn paint_popover(canvas: &Canvas, w: f32, h: f32) {
         if s.mode == Mode::Background || s.capture_mode == CaptureScopeMode::App {
             canvas.fill_round_rect(pad, y, w - pad * 2.0, 28.0, radius::FIELD, palette::SURFACE_SUNKEN.resolve(dark));
             let app_lbl = if s.private_app.is_empty() {
-                "Pick an app for Background / Private mode…".into()
+                "Choose the app to work in…".into()
             } else {
-                format!("Private app: {}", s.private_app)
+                format!("Works in: {}", s.private_app)
             };
             canvas.draw_text(&app_lbl, pad + 10.0, y, w - pad * 2.0 - 30.0, 28.0, TypeStyle::Callout, palette::INK.resolve(dark), AlignH::Left, AlignV::Center, false);
             canvas.draw_text("▾", w - pad - 20.0, y, 16.0, 28.0, TypeStyle::Caption, palette::INK2.resolve(dark), AlignH::Center, AlignV::Center, false);
             ui.hits.push(pad, y, w - pad * 2.0, 28.0, PopoverAction::CyclePrivateApp);
-            y += 34.0;
+            y += 30.0;
+            // The drop-down: the open apps, right under the row, in the window.
+            if let Some(apps) = APP_MENU.with(|m| m.borrow().clone()) {
+                let mh = apps.len().max(1) as f32 * APP_MENU_ROW + 8.0;
+                canvas.fill_round_rect(pad, y, w - pad * 2.0, mh, radius::FIELD, palette::SURFACE_SUNKEN.resolve(dark));
+                canvas.stroke_round_rect(pad, y, w - pad * 2.0, mh, radius::FIELD, palette::HAIRLINE.resolve(dark), 1.0);
+                if apps.is_empty() {
+                    canvas.draw_text("No open apps", pad + 12.0, y + 4.0, w - pad * 2.0 - 24.0, APP_MENU_ROW, TypeStyle::Callout, palette::INK3.resolve(dark), AlignH::Left, AlignV::Center, false);
+                }
+                let mut ry = y + 4.0;
+                for app in &apps {
+                    let act = PopoverAction::PickPrivateApp(app.exe_name.clone());
+                    let current = app.exe_name.eq_ignore_ascii_case(&s.private_app);
+                    if hovered == Some(act.clone()) || current {
+                        canvas.fill_round_rect(pad + 4.0, ry, w - pad * 2.0 - 8.0, APP_MENU_ROW, 6.0, palette::HAIRLINE.resolve(dark));
+                    }
+                    if current {
+                        canvas.draw_text("✓", pad + 8.0, ry, 18.0, APP_MENU_ROW, TypeStyle::Callout, palette::INK.resolve(dark), AlignH::Center, AlignV::Center, false);
+                    }
+                    canvas.draw_text(&app.exe_name, pad + 30.0, ry, 112.0, APP_MENU_ROW, TypeStyle::Callout, palette::INK.resolve(dark), AlignH::Left, AlignV::Center, false);
+                    if !app.title.is_empty() && !app.title.eq_ignore_ascii_case(&app.exe_name) {
+                        let mut title: String = app.title.chars().take(22).collect();
+                        if app.title.chars().count() > 22 {
+                            title.push('…');
+                        }
+                        canvas.draw_text(&title, pad + 146.0, ry, w - pad * 2.0 - 156.0, APP_MENU_ROW, TypeStyle::Caption, palette::INK3.resolve(dark), AlignH::Left, AlignV::Center, false);
+                    }
+                    ui.hits.push(pad + 4.0, ry, w - pad * 2.0 - 8.0, APP_MENU_ROW, act);
+                    ry += APP_MENU_ROW;
+                }
+                y += mh;
+            }
+            y += 4.0;
         }
 
         // Answer card
@@ -603,37 +636,33 @@ fn paint_popover(canvas: &Canvas, w: f32, h: f32) {
     });
 }
 
-/// The drop-down under the app row: every open app by name, the current one
-/// ticked. Returns the app picked, or None when the menu was dismissed.
-/// Runs a menu loop: call it with no state borrowed.
-pub fn choose_private_app(current: &str) -> Option<String> {
-    use windows::Win32::Foundation::POINT;
-    use windows::Win32::UI::WindowsAndMessaging::{
-        AppendMenuW, CreatePopupMenu, DestroyMenu, GetCursorPos, MF_CHECKED, MF_GRAYED, MF_STRING,
-        PostMessageW, TPM_LEFTALIGN, TPM_RETURNCMD, TPM_TOPALIGN, TrackPopupMenu, WM_NULL,
-    };
-    let owner = POP.with(|p| p.borrow().as_ref().map(|ui| ui.hwnd))?;
-    let apps = list_shareable_apps();
-    unsafe {
-        let menu = CreatePopupMenu().ok()?;
-        if apps.is_empty() {
-            let text: Vec<u16> = super::i18n::tr("No open apps").encode_utf16().chain(std::iter::once(0)).collect();
-            let _ = AppendMenuW(menu, MF_STRING | MF_GRAYED, 0, windows::core::PCWSTR(text.as_ptr()));
-        }
-        for (i, app) in apps.iter().enumerate() {
-            let text: Vec<u16> = app.exe_name.encode_utf16().chain(std::iter::once(0)).collect();
-            let flags = if app.exe_name.eq_ignore_ascii_case(current) { MF_STRING | MF_CHECKED } else { MF_STRING };
-            let _ = AppendMenuW(menu, flags, i + 1, windows::core::PCWSTR(text.as_ptr()));
-        }
-        let mut pt = POINT::default();
-        let _ = GetCursorPos(&mut pt);
-        let _ = SetForegroundWindow(owner);
-        let cmd = TrackPopupMenu(menu, TPM_TOPALIGN | TPM_LEFTALIGN | TPM_RETURNCMD, pt.x, pt.y, None, owner, None);
-        let _ = PostMessageW(Some(owner), WM_NULL, WPARAM(0), LPARAM(0));
-        let _ = DestroyMenu(menu);
-        let picked = cmd.0 as usize;
-        (picked >= 1).then(|| apps.get(picked - 1).map(|a| a.exe_name.clone())).flatten()
-    }
+thread_local! {
+    /// The open apps while the drop-down under the app row is open.
+    static APP_MENU: RefCell<Option<Vec<super::app_picker::ShareableApp>>> = const { RefCell::new(None) };
+}
+const APP_MENU_ROW: f32 = 30.0;
+const APP_MENU_MAX: usize = 8;
+
+/// Open the drop-down under the app row (listing the apps open now), or close it.
+pub fn toggle_app_menu() {
+    APP_MENU.with(|m| {
+        let mut m = m.borrow_mut();
+        *m = if m.is_some() {
+            None
+        } else {
+            let mut apps = list_shareable_apps();
+            apps.truncate(APP_MENU_MAX);
+            Some(apps)
+        };
+    });
+}
+
+pub fn close_app_menu() {
+    APP_MENU.with(|m| *m.borrow_mut() = None);
+}
+
+fn app_menu_height() -> f32 {
+    APP_MENU.with(|m| m.borrow().as_ref().map(|apps| apps.len().max(1) as f32 * APP_MENU_ROW + 12.0)).unwrap_or(0.0)
 }
 
 #[allow(dead_code)]

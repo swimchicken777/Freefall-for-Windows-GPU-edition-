@@ -7,7 +7,7 @@ use std::path::Path;
 use freefall_client_core::protocol::DisplayInfo;
 use windows::Win32::Foundation::{HWND, LPARAM, RECT};
 use windows::Win32::Graphics::Gdi::{EnumDisplayMonitors, GetMonitorInfoW, HDC, HMONITOR, MONITORINFO};
-use windows::Win32::UI::WindowsAndMessaging::{GetWindowTextLengthW, MONITORINFOF_PRIMARY};
+use windows::Win32::UI::WindowsAndMessaging::{GetWindowTextLengthW, GetWindowTextW, MONITORINFOF_PRIMARY};
 use windows::core::BOOL;
 
 use crate::winlist;
@@ -98,9 +98,11 @@ pub fn shareable_apps_front_first() -> Vec<ShareableApp> {
             continue;
         }
         if seen.insert(lower) {
+            let mut buf = [0u16; 160];
+            let len = unsafe { GetWindowTextW(HWND(hwnd as *mut core::ffi::c_void), &mut buf) }.max(0) as usize;
             out.push(ShareableApp {
                 exe_name: exe.clone(),
-                title: exe,
+                title: String::from_utf16_lossy(&buf[..len.min(buf.len())]),
                 pid: info.owner.pid,
             });
         }

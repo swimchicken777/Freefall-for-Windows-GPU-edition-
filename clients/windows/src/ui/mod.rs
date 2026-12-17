@@ -482,6 +482,7 @@ fn handle_popover_event(ev: PopoverHostEvent) {
                 sync_ui();
             }
             PopoverAction::SetMode(mode) => {
+                popover::close_app_menu();
                 let mut need_drive = false;
                 let mut reconnect = false;
                 APP.with(|c| {
@@ -524,19 +525,23 @@ fn handle_popover_event(ev: PopoverHostEvent) {
                 sync_ui();
             }
             PopoverAction::CyclePrivateApp => {
-                // A drop-down of the open apps. The menu runs its own message
-                // loop, so nothing is borrowed while it is open.
-                let current = APP.with(|c| c.borrow().as_ref().map(|ctrl| ctrl.state.settings.private_app.clone())).unwrap_or_default();
-                if let Some(next) = popover::choose_private_app(&current)
-                    && !next.eq_ignore_ascii_case(&current)
-                {
-                    APP.with(|c| {
-                        if let Some(ref mut ctrl) = *c.borrow_mut() {
-                            ctrl.state.settings.private_app = next;
-                            ctrl.state.settings.capture_mode = CaptureScopeMode::App;
-                            ctrl.state.save_settings();
-                        }
-                    });
+                popover::toggle_app_menu();
+                sync_ui();
+            }
+            PopoverAction::PickPrivateApp(next) => {
+                popover::close_app_menu();
+                let mut changed = false;
+                APP.with(|c| {
+                    if let Some(ref mut ctrl) = *c.borrow_mut()
+                        && !next.eq_ignore_ascii_case(&ctrl.state.settings.private_app)
+                    {
+                        ctrl.state.settings.private_app = next;
+                        ctrl.state.settings.capture_mode = CaptureScopeMode::App;
+                        ctrl.state.save_settings();
+                        changed = true;
+                    }
+                });
+                if changed {
                     reconnect_bridge();
                 }
                 sync_ui();
