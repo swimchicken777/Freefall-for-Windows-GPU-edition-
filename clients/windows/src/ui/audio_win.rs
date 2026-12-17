@@ -80,6 +80,14 @@ impl MicRecorder {
     }
 }
 
+/// A recorder that is dropped without `stop` (a session that ended while Live
+/// was on) still lets go of the microphone: its thread sees the flag and ends.
+impl Drop for MicRecorder {
+    fn drop(&mut self) {
+        self.running.store(false, Ordering::Relaxed);
+    }
+}
+
 fn record_loop(running: Arc<AtomicBool>, samples: Arc<Mutex<Vec<u8>>>, level: Arc<Mutex<f64>>) {
     let fmt = pcm_format();
     let mut hwi = HWAVEIN::default();

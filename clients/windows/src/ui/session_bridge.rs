@@ -340,6 +340,11 @@ struct ActiveSession {
     /// brain can tell a report read before a focus-moving line from one after.
     last_cmd: Option<String>,
     live_on: bool,
+    /// Live mode's open microphone: its sound goes to the live model as it is
+    /// recorded, as the Mac app does (`sendAudio`, no `input.audio.end`).
+    /// Without it Live saw the screen and never heard the user.
+    live_mic: Option<super::audio_win::MicRecorder>,
+    live_mic_failed: bool,
     last_capture: Instant,
     last_state: Instant,
 }
@@ -410,6 +415,8 @@ impl ActiveSession {
             busy: false,
             last_cmd: None,
             live_on: false,
+            live_mic: None,
+            live_mic_failed: false,
             last_capture: Instant::now() - Duration::from_secs(5),
             last_state: Instant::now() - Duration::from_secs(5),
         };
@@ -1098,6 +1105,35 @@ fn worker_loop(rx: Receiver<UiToBridge>, inbox: Arc<Mutex<VecDeque<BridgeToUi>>>
 
         if let Some(ref mut s) = active {
             s.poll_monitor(&inbox, hwnd_raw);
+            if s.live_on {
+                if s.live_mic.is_none() && !s.live_mic_failed {
+                    match super::audio_win::MicRecorder::start() {
+                        Ok(m) => s.live_mic = Some(m),
+                        Err(e) => {
+                            s.live_mic_failed = true; // said once, not every pass
+                            push_ui(&inbox, hwnd_raw, BridgeToUi::Error(format!("Live cannot hear you: {e}")));
+                        }
+                    }
+                }
+                // 100 ms pieces of PCM16 at 24 kHz, whole samples only.
+                let pcm = s.live_mic.as_ref().and_then(|m| {
+                    let mut buf = m.samples.lock().unwrap_or_else(|e| e.into_inner());
+                    (buf.len() >= 4800).then(|| {
+                        let even = buf.len() & !1;
+                        buf.drain(..even).collect::<Vec<u8>>()
+                    })
+                });
+                if let Some(pcm) = pcm {
+                    s.seq += 1;
+                    let seq = s.seq;
+                    let _ = s.ws.send_binary(media::encode(MediaKind::AudioIn, s.now(), seq, &pcm));
+                }
+            } else {
+                s.live_mic_failed = false;
+                if let Some(m) = s.live_mic.take() {
+                    let _ = m.stop();
+                }
+            }
             if s.last_state.elapsed() >= Duration::from_millis(500) {
                 s.last_state = Instant::now();
                 s.send_client_state();
