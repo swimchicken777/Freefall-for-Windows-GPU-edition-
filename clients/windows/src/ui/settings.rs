@@ -18,7 +18,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, ES_AUTOHSCROLL, ES_PASSWORD, GetClientRect, GetWindowTextW,
     HMENU, PostMessageW, RegisterClassW, SW_HIDE, SW_SHOW, SWP_NOACTIVATE, SWP_NOZORDER,
     SendMessageW, SetForegroundWindow, SetWindowPos, SetWindowTextW, ShowWindow, WINDOW_EX_STYLE,
-    WINDOW_STYLE, WM_APP, WM_CTLCOLOREDIT, WM_DESTROY, WM_KEYDOWN, WM_LBUTTONDOWN, WM_MOUSEMOVE,
+    WINDOW_STYLE, WM_APP, WM_CTLCOLOREDIT, WM_DESTROY, WM_KEYDOWN, WM_LBUTTONDOWN, WM_MOUSEMOVE, WM_SYSKEYDOWN,
     WM_PAINT, WM_SETFONT, WM_SIZE, WNDCLASSW, WS_CAPTION, WS_CHILD, WS_CLIPCHILDREN,
     WS_OVERLAPPED, WS_SYSMENU, WS_TABSTOP, WS_VISIBLE,
 };
@@ -1020,6 +1020,9 @@ fn paint_settings(canvas: &Canvas, w: f32, h: f32) {
                 st.hits.push(x, 540.0, 130.0, 26.0, SetHit::ResetHotkeys);
                 if st.recorder.recording_open || st.recorder.recording_talk {
                     canvas.draw_text("Press new shortcut now, or Esc to cancel.", x + 142.0, 540.0, rw - 142.0, 26.0, TypeStyle::Caption, palette::CANOPY.resolve(dark), AlignH::Left, AlignV::Center, false);
+                    if let Some(ref why) = st.recorder.error {
+                        canvas.draw_text(why, x, 572.0, rw, 34.0, TypeStyle::Caption, palette::INK2.resolve(dark), AlignH::Left, AlignV::Center, true);
+                    }
                 }
             }
             SettingsTab::NotesUpdates => {
@@ -1172,7 +1175,8 @@ extern "system" fn settings_wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam
             }
             LRESULT(0)
         }
-        WM_KEYDOWN => {
+        // Alt+key arrives as WM_SYSKEYDOWN, so both are read while recording.
+        WM_KEYDOWN | WM_SYSKEYDOWN => {
             let vk = wparam.0 as u32;
             let (handled, notify_cb) = SET.with(|c| {
                 let mut b = c.borrow_mut();
@@ -1185,6 +1189,11 @@ extern "system" fn settings_wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam
                 if vk == 0x1B {
                     s.recorder.recording_open = false;
                     s.recorder.recording_talk = false;
+                    s.recorder.error = None;
+                    return (true, None);
+                }
+                // Ctrl, Shift, Alt or Win on its own: still waiting for the key.
+                if matches!(vk, 0x10..=0x12 | 0x5B | 0x5C | 0xA0..=0xA5) {
                     return (true, None);
                 }
                 let ctrl = unsafe { (windows::Win32::UI::Input::KeyboardAndMouse::GetKeyState(0x11) & (1 << 15) as i16) != 0 };
@@ -1198,11 +1207,22 @@ extern "system" fn settings_wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam
                     }
                     s.recorder.recording_open = false;
                     s.recorder.recording_talk = false;
+                    s.recorder.error = None;
                     let snap = s.settings.clone();
                     let cb = s.cb.take();
                     return (true, cb.map(|c| (c, snap)));
                 }
-                (false, None)
+                // Say why nothing happened instead of staying silent.
+                let plain_key = matches!(vk, 0x20 | 0x0D | 0x30..=0x39 | 0x41..=0x5A);
+                s.recorder.error = Some(
+                    if plain_key && !ctrl && !shift && !alt {
+                        "Hold Ctrl, Alt or Shift with it (for example Ctrl+Shift+C): a single key would fire while you type."
+                    } else {
+                        "That key cannot be used. Use a letter, a digit, Space, Return or F1 to F12."
+                    }
+                    .to_string(),
+                );
+                (true, None)
             });
             if let Some((mut cbs, snap)) = notify_cb {
                 (cbs.on_changed)(snap);
@@ -1214,10 +1234,16 @@ extern "system" fn settings_wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam
             }
             if handled {
                 unsafe { let _ = InvalidateRect(Some(hwnd), None, false); }
+            } else if msg == WM_SYSKEYDOWN {
+                // Not recording: Alt+F4 and the like stay Windows' own.
+                return unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) };
             }
             LRESULT(0)
         }
         WM_LBUTTONDOWN => {
+            // Keys go to the window with the focus: take it back from a text
+            // field, or a shortcut being recorded never arrives here.
+            unsafe { let _ = windows::Win32::UI::Input::KeyboardAndMouse::SetFocus(Some(hwnd)); }
             let x = (lparam.0 & 0xFFFF) as i16 as f32;
             let y = ((lparam.0 >> 16) & 0xFFFF) as i16 as f32;
             let hit = SET.with(|c| c.borrow().as_ref().and_then(|s| s.hits.hit(x, y)));
@@ -1546,11 +1572,13 @@ extern "system" fn settings_wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam
                         SetHit::RecordOpenHotkey => {
                             s.recorder.recording_open = !s.recorder.recording_open;
                             s.recorder.recording_talk = false;
+                            s.recorder.error = None;
                             notify = false;
                         }
                         SetHit::RecordTalkHotkey => {
                             s.recorder.recording_talk = !s.recorder.recording_talk;
                             s.recorder.recording_open = false;
+                            s.recorder.error = None;
                             notify = false;
                         }
                         SetHit::ResetHotkeys => {

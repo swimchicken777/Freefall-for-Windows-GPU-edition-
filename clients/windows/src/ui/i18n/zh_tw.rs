@@ -71,6 +71,8 @@ pub const TABLE: &[(&str, &str)] = &[
     ("Drive mode needs your consent first.", "操控模式需要你先同意。"),
     ("Background mode acts in one app: open that app first.", "背景模式只在單一程式內操作：請先開啟那個程式。"),
     ("No open apps", "沒有開著的程式"),
+    ("Hold Ctrl, Alt or Shift with it (for example Ctrl+Shift+C): a single key would fire while you type.", "請搭配 Ctrl、Alt 或 Shift 一起按（例如 Ctrl+Shift+C）：單一按鍵會在你打字時誤觸發。"),
+    ("That key cannot be used. Use a letter, a digit, Space, Return or F1 to F12.", "這個鍵不能用。請用字母、數字、Space、Return 或 F1 到 F12。"),
     ("Sharing whole screen", "正在分享整個螢幕"),
     // Steps
     ("Pressed", "按了按鍵"),
