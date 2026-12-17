@@ -186,7 +186,7 @@ pub fn create_popover(on_event: impl FnMut(PopoverHostEvent) + 'static) -> Resul
             WS_CHILD | WS_VISIBLE | windows::Win32::UI::WindowsAndMessaging::WINDOW_STYLE(ES_AUTOHSCROLL as u32),
             52,
             56,
-            POPOVER_WIDTH - 76,
+            POPOVER_WIDTH - 76 - 96,
             24,
             Some(hwnd),
             Some(HMENU(EDIT_ID as isize as *mut _)),
@@ -265,7 +265,7 @@ pub fn update_popover(snap: PopoverSnapshot) {
             let new_x = rc.left.clamp(wa.left + 8, (wa.right - POPOVER_WIDTH - 12).max(wa.left + 8));
             let _ = SetWindowPos(hwnd, None, new_x, new_y, POPOVER_WIDTH, target_h, SWP_NOACTIVATE);
         }
-        let _ = SetWindowPos(edit_hwnd, None, 52, edit_y, POPOVER_WIDTH - 76, 22, SWP_NOACTIVATE);
+        let _ = SetWindowPos(edit_hwnd, None, 52, edit_y, POPOVER_WIDTH - 76 - 96, 22, SWP_NOACTIVATE);
         style_window_frame(hwnd, dark);
         let _ = InvalidateRect(Some(hwnd), None, false);
     }
@@ -326,6 +326,8 @@ pub fn set_visible_to_capture(on: bool) {
     if let Some(hwnd) = hwnd {
         use windows::Win32::UI::WindowsAndMessaging::{SetWindowDisplayAffinity, WINDOW_DISPLAY_AFFINITY};
         // WDA_NONE = 0, WDA_EXCLUDEFROMCAPTURE = 0x11.
+        // FREEFALL_UI_SHOW_IN_CAPTURE is for taking pictures of this window while developing.
+        let on = on || std::env::var_os("FREEFALL_UI_SHOW_IN_CAPTURE").is_some();
         let aff = WINDOW_DISPLAY_AFFINITY(if on { 0 } else { 0x11 });
         unsafe {
             let _ = SetWindowDisplayAffinity(hwnd, aff);
@@ -361,7 +363,7 @@ fn compute_height(s: &PopoverSnapshot) -> i32 {
     let wa = work_area();
     let max_h = (wa.bottom - wa.top - 24).clamp(360, 680);
     // Exact base chrome: Header(12+34) + Ask(46) + Hotkey(28) + Live(38) + Mode(58) + RecentHdr(30) + Footer(34) + pad(12) = 292
-    let mut h = 292;
+    let mut h = 236;
     if s.brain_note.is_some() && !matches!(s.status, Some(ConnectionStatus::Connected)) {
         h += 42;
     }
@@ -375,7 +377,7 @@ fn compute_height(s: &PopoverSnapshot) -> i32 {
         h += 80 + answer_body_height(ans);
     }
     if s.active_title.is_some() {
-        h += 58 + (s.active_steps.len().min(4) as i32 * 24);
+        h += 82 + (s.active_steps.len().min(4) as i32 * 24);
     }
     h += s.recent.len().max(1).min(4) as i32 * 26;
     h.min(max_h)
@@ -403,6 +405,11 @@ fn paint_gear(canvas: &Canvas, cx: f32, cy: f32, c: Rgba) {
         let a = std::f32::consts::PI * 2.0 * (i as f32 / 8.0);
         canvas.draw_line([cx + 5.4 * a.cos(), cy + 5.4 * a.sin()], [cx + 7.0 * a.cos(), cy + 7.0 * a.sin()], c, 2.0, false);
     }
+}
+
+fn keycap_width(canvas: &Canvas, text: &str) -> f32 {
+    let (tw, _) = canvas.ctx.measure_text(text, TypeStyle::Mono.size(), TypeStyle::Mono.weight(), true, 240.0);
+    (tw + 12.0).max(22.0)
 }
 
 fn paint_popover(canvas: &Canvas, w: f32, h: f32) {
@@ -461,7 +468,8 @@ fn paint_popover(canvas: &Canvas, w: f32, h: f32) {
 
         // Ask field container
         canvas.fill_round_rect(pad, y, w - pad * 2.0, 40.0, radius::FIELD, palette::SURFACE_SUNKEN.resolve(dark));
-        canvas.stroke_round_rect(pad, y, w - pad * 2.0, 40.0, radius::FIELD, palette::CANOPY.resolve(dark).with_alpha(0.55), 1.25);
+        let field_edge = if s.listening { palette::CANOPY.resolve(dark).with_alpha(0.7) } else { palette::HAIRLINE_STRONG.resolve(dark) };
+        canvas.stroke_round_rect(pad, y, w - pad * 2.0, 40.0, radius::FIELD, field_edge, 1.0);
 
         // Mic button inside Ask field
         let mx = pad + 6.0;
@@ -474,14 +482,9 @@ fn paint_popover(canvas: &Canvas, w: f32, h: f32) {
             paint_mic(canvas, mx + 14.0, my + 14.0, palette::CANOPY.resolve(dark));
         }
         ui.hits.push(mx, my, 28.0, 28.0, PopoverAction::ToggleMic);
-        y += 46.0;
-
-        // Talk shortcut hint
-        canvas.draw_text("Hold", pad, y, 28.0, 20.0, TypeStyle::Caption, palette::INK2.resolve(dark), AlignH::Left, AlignV::Center, false);
-        let kw = paint_keycap(canvas, pad + 30.0, y, &s.talk_hotkey, s.listening, dark);
-        canvas.draw_text("to talk", pad + 36.0 + kw, y, 60.0, 20.0, TypeStyle::Caption, palette::INK2.resolve(dark), AlignH::Left, AlignV::Center, false);
-        canvas.draw_text("Instant: “scroll down”", w - pad - 130.0, y, 130.0, 20.0, TypeStyle::Caption, palette::INK3.resolve(dark), AlignH::Right, AlignV::Center, false);
-        y += 28.0;
+        // The hold-to-talk key sits inside the field, at its right end.
+        paint_keycap(canvas, w - pad - 8.0 - keycap_width(canvas, &s.talk_hotkey), y + 10.0, &s.talk_hotkey, s.listening, dark);
+        y += 52.0;
 
         // Live toggle
         let dot_c = if s.live { palette::CANOPY.resolve(dark) } else { palette::INK3.resolve(dark) };
@@ -543,7 +546,9 @@ fn paint_popover(canvas: &Canvas, w: f32, h: f32) {
         // Now active task
         if let Some(ref title) = s.active_title {
             canvas.fill_rect(0.0, y, w, 1.0, palette::HAIRLINE.resolve(dark));
-            y += 8.0;
+            y += 10.0;
+            canvas.draw_text("Now", pad, y, 100.0, 16.0, TypeStyle::Caption, palette::INK3.resolve(dark), AlignH::Left, AlignV::Center, false);
+            y += 22.0;
             let card_h = 40.0 + s.active_steps.len().min(4) as f32 * 24.0;
             canvas.fill_round_rect(pad, y, w - pad * 2.0, card_h, radius::CARD, palette::SURFACE_SUNKEN.resolve(dark));
             canvas.draw_text(title, pad + 10.0, y + 8.0, w - pad * 2.0 - 110.0, 20.0, TypeStyle::Headline, palette::INK.resolve(dark), AlignH::Left, AlignV::Center, false);
@@ -559,6 +564,10 @@ fn paint_popover(canvas: &Canvas, w: f32, h: f32) {
             ui.hits.push(stx, sty, 50.0, 22.0, PopoverAction::StopTask);
 
             let mut sy = y + 34.0;
+            let shown = s.active_steps.len().min(4);
+            if shown > 1 {
+                canvas.fill_rect(pad + 17.5, sy + 12.0, 1.0, (shown - 1) as f32 * 24.0, palette::HAIRLINE_STRONG.resolve(dark));
+            }
             for (stxt, sst, ms) in s.active_steps.iter().take(4) {
                 paint_step_glyph(canvas, pad + 18.0, sy + 12.0, *sst, 0.0, dark);
                 canvas.draw_text(stxt, pad + 34.0, sy, w - pad * 2.0 - 92.0, 24.0, TypeStyle::Body, palette::INK.resolve(dark), AlignH::Left, AlignV::Center, false);
@@ -589,20 +598,7 @@ fn paint_popover(canvas: &Canvas, w: f32, h: f32) {
             }
         }
 
-        // Footer
-        let fy = h - 34.0;
-        canvas.fill_rect(0.0, fy, w, 1.0, palette::HAIRLINE.resolve(dark));
-        canvas.draw_text("History", pad, fy + 6.0, 52.0, 22.0, TypeStyle::Callout, palette::INK2.resolve(dark), AlignH::Left, AlignV::Center, false);
-        ui.hits.push(pad, fy + 6.0, 52.0, 22.0, PopoverAction::OpenHistory);
-
-        canvas.draw_text("Settings", pad + 60.0, fy + 6.0, 58.0, 22.0, TypeStyle::Callout, palette::INK2.resolve(dark), AlignH::Left, AlignV::Center, false);
-        ui.hits.push(pad + 60.0, fy + 6.0, 58.0, 22.0, PopoverAction::OpenSettings);
-
-        canvas.draw_text("Setup", pad + 126.0, fy + 6.0, 44.0, 22.0, TypeStyle::Callout, palette::INK2.resolve(dark), AlignH::Left, AlignV::Center, false);
-        ui.hits.push(pad + 126.0, fy + 6.0, 44.0, 22.0, PopoverAction::OpenOnboarding);
-
-        canvas.draw_text("Quit", w - pad - 36.0, fy + 6.0, 36.0, 22.0, TypeStyle::Callout, palette::INK2.resolve(dark), AlignH::Right, AlignV::Center, false);
-        ui.hits.push(w - pad - 36.0, fy + 6.0, 36.0, 22.0, PopoverAction::Quit);
+        let _ = h;
     });
 }
 
