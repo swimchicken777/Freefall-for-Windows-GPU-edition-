@@ -33,7 +33,7 @@ You need Windows 10/11, [Python 3.11 or later](https://www.python.org/downloads/
 
 ```powershell
 git clone https://github.com/swimchicken777/Freefall-for-Windows-GPU-edition-.git freefall-windows-gpu
-cd freefall-windows
+cd freefall-windows-gpu
 
 # 1. The brain (Python)
 python -m venv .venv
