@@ -212,6 +212,30 @@ fn settle(stems: &[String], before: HWND) {
     }
 }
 
+/// File types `open "name.ext"` may open: pictures, documents, media and 3D
+/// files. Programs, scripts, shortcuts and installers are never opened by name.
+const DOCUMENT_TYPES: [&str; 27] = [
+    "jpg", "jpeg", "png", "gif", "bmp", "webp", "tif", "tiff", "svg", "pdf", "txt", "md", "csv", "rtf", "docx", "xlsx",
+    "pptx", "mp3", "wav", "mp4", "mov", "mkv", "blend", "obj", "stl", "fbx", "glb",
+];
+
+/// A document with exactly this file name in Downloads, Desktop, Documents
+/// or Pictures (not their subfolders).
+fn find_document(name: &str) -> Option<PathBuf> {
+    let ext = name.rsplit_once('.')?.1.to_lowercase();
+    if !DOCUMENT_TYPES.contains(&ext.as_str()) {
+        return None;
+    }
+    let home = PathBuf::from(std::env::var_os("USERPROFILE")?);
+    ["Downloads", "Desktop", "Documents", "Pictures"].iter().find_map(|folder| {
+        let entries = std::fs::read_dir(home.join(folder)).ok()?;
+        entries
+            .flatten()
+            .map(|e| e.path())
+            .find(|p| p.is_file() && p.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.eq_ignore_ascii_case(name)))
+    })
+}
+
 /// Open `name`. Returns what the brain reads back (`via`, `opened_app`).
 pub fn open(name: &str) -> Result<Value, String> {
     let name = name.trim();
@@ -227,6 +251,15 @@ pub fn open(name: &str) -> Result<Value, String> {
     if let Some((_, target)) = FOLDERS.iter().find(|(n, _)| *n == want) {
         shell_open(target)?;
         return Ok(json!({ "via": "open", "opened": "folder", "opened_app": "File Explorer" }));
+    }
+    // A document by its file name ("001.jpg"), looked up in the user's own
+    // folders. The path is built here, never taken from the model, and only
+    // documents open this way: nothing that runs.
+    if let Some(file) = find_document(name) {
+        if let Some(path) = file.to_str() {
+            shell_open(path)?;
+            return Ok(json!({ "via": "open", "opened": "document" }));
+        }
     }
     let alias = ALIASES.iter().find(|(n, _)| *n == want).map(|(_, target)| *target);
     // The program names this app may run under: its own name and its alias.
@@ -267,7 +300,8 @@ pub fn open(name: &str) -> Result<Value, String> {
         settle(&stems, before);
         return Ok(json!({ "via": "open", "opened": "name", "opened_app": name }));
     }
-    Err(format!("open_failed: no app or folder named \"{name}\" was found on this PC"))
+    // Nothing was opened or pressed: the planner is told, and tries another way.
+    Err(format!("open_not_found: no app, folder or document named \"{name}\" was found on this PC"))
 }
 
 #[cfg(test)]

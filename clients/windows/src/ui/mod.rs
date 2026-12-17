@@ -353,6 +353,51 @@ fn stop_active_run() {
     sync_ui();
 }
 
+/// Push to talk: the shortcut going down starts the microphone, and letting
+/// go of its key stops it and sends what was said. Windows reports only the
+/// press of a registered shortcut, so the release is read from the key itself
+/// while the microphone is open.
+const TALK_TIMER_ID: usize = 0x7A1C;
+
+fn mic_open() -> bool {
+    APP.with(|c| c.borrow().as_ref().is_some_and(|ctrl| ctrl.mic.is_some()))
+}
+
+fn talk_down(hwnd: HWND) {
+    if mic_open() {
+        return; // already listening: the release ends it
+    }
+    toggle_mic();
+    if mic_open() {
+        // SAFETY: a timer on this app's own message window.
+        unsafe {
+            let _ = windows::Win32::UI::WindowsAndMessaging::SetTimer(Some(hwnd), TALK_TIMER_ID, 30, None);
+        }
+    }
+}
+
+fn talk_poll(hwnd: HWND) {
+    use windows::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState;
+    let key = APP.with(|c| {
+        c.borrow()
+            .as_ref()
+            .and_then(|ctrl| self::hotkeys::parse_hotkey(&ctrl.state.settings.talk_hotkey))
+            .map(|k| k.vk)
+    });
+    // SAFETY: reads the state of one key.
+    let held = key.is_some_and(|vk| unsafe { GetAsyncKeyState(vk as i32) } < 0);
+    if held && mic_open() {
+        return;
+    }
+    // SAFETY: the timer set in talk_down.
+    unsafe {
+        let _ = windows::Win32::UI::WindowsAndMessaging::KillTimer(Some(hwnd), TALK_TIMER_ID);
+    }
+    if mic_open() {
+        toggle_mic(); // stops, and sends the recording
+    }
+}
+
 fn toggle_mic() {
     APP.with(|c| {
         let mut b = c.borrow_mut();
@@ -995,10 +1040,14 @@ extern "system" fn host_wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LP
             process_bridge_events();
             LRESULT(0)
         }
+        windows::Win32::UI::WindowsAndMessaging::WM_TIMER if wparam.0 == TALK_TIMER_ID => {
+            talk_poll(hwnd);
+            LRESULT(0)
+        }
         WM_HOTKEY => {
             match wparam.0 as i32 {
                 HOTKEY_OPEN_ID => toggle_popover(),
-                HOTKEY_TALK_ID => toggle_mic(),
+                HOTKEY_TALK_ID => talk_down(hwnd),
                 _ => {}
             }
             LRESULT(0)
