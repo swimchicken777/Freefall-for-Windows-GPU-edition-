@@ -4,6 +4,17 @@ name: Build, Verify & Release Windows EXE
 # edition started from and has not been reviewed here yet.
 on:
   workflow_dispatch:
+    inputs:
+      release_tag:
+        description: "Tag for manual release (e.g. v3.0.0)"
+        required: false
+        default: "v3.0.0"
+        type: string
+      publish_release:
+        description: "Publish a GitHub Release with attached EXE & ZIP"
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: read
