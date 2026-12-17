@@ -368,6 +368,13 @@ fn mic_open() -> bool {
 }
 
 fn talk_down(hwnd: HWND) {
+    // As the Mac app (`guard !listening, !live`): in Live the microphone is
+    // already open and streaming, so the shortcut records nothing of its own;
+    // it only silences Freefall.
+    if APP.with(|c| c.borrow().as_ref().is_some_and(|ctrl| ctrl.state.live)) {
+        tts_win::stop();
+        return;
+    }
     if mic_open() {
         return; // already listening: the release ends it
     }
