@@ -104,6 +104,10 @@ RETARGET_POLL_S = 0.05
 TEXT_ROLES = {"AXTextField", "AXTextArea", "AXSearchField", "AXComboBox", "field", "combobox"}
 
 
+# Focused controls a typed space or letter would press or toggle, not fill.
+NOT_TEXT_ROLES = frozenset({"button", "checkbox", "radio", "link", "menuitem", "tab", "slider"})
+
+
 def moves_focus(cmd: Command) -> bool:
     """A line after which keyboard focus may be somewhere else: the client's
     last focus report no longer counts until a newer one arrives."""
@@ -902,7 +906,7 @@ class Brain:
         elif focus_key or (v == "type" and any(c in a["text"] for c in " \n\r")):
             out += self._focused()
         targets = [e for e in out if e]
-        if not targets and self._client_stale and (focus_key or v == "type") and out == []:
+        if not targets and (focus_key or v == "type") and out == []:
             if focus_key or any(c in a["text"] for c in " \n\r"):
                 self._late_focus.add(id(cmd))
         # Planned state after this line.
@@ -1374,7 +1378,27 @@ class Brain:
                 f"{cmd.as_written} refused: move the pointer to the start point first (move X Y), then hold mouse."
             )
         else:
-            if late_focus and plan is not None and not plan["targets"] and (now_focused := await self._fresh_focus()):
+            now_focused = await self._fresh_focus() if late_focus and plan is not None and not plan["targets"] else None
+            if now_focused and cmd.verb == "type" and now_focused.get("role") in NOT_TEXT_ROLES:
+                # The keys would press a control, not write text (a tip's
+                # "Got it" button took focus when the app opened): do not
+                # type; the model clicks the text area first. Only the role
+                # is told to the planner, never the control's own text.
+                role = now_focused["role"]
+                self._not_run(cmd)
+                assessment.cancel()
+                await self.gate.finalize(cmd, Verdict("deny", "keyboard focus is not in a text field"))
+                timing.dispatched_t = self.clock.now()
+                timing.extra["verdict"] = "deny"
+                self.confirmed.append(f"{cmd.as_written} (not typed: keyboard focus is on a {role}, not in a text field)")
+                self.feedback.append(
+                    f"Nothing was typed: keyboard focus is on a {role}. Click the text area (or close what covers it) "
+                    "and end the turn, then type."
+                )
+                self._log("late_focus", role=role, typed=False)
+                self._finish_timing(timing)
+                return
+            if now_focused:
                 # The earlier lines of this turn have run and the client has
                 # read focus since: check this line against what it will
                 # really land in, not against "unknown".

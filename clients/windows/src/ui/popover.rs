@@ -318,6 +318,21 @@ pub fn clear_edit_text() {
     }
 }
 
+/// Keep the ask window out of screen capture (the default): the model then
+/// neither sees nor clicks it, and its own status changes are not read as
+/// "the screen changed, plan again".
+pub fn set_visible_to_capture(on: bool) {
+    let hwnd = POP.with(|c| c.borrow().as_ref().map(|u| u.hwnd));
+    if let Some(hwnd) = hwnd {
+        use windows::Win32::UI::WindowsAndMessaging::{SetWindowDisplayAffinity, WINDOW_DISPLAY_AFFINITY};
+        // WDA_NONE = 0, WDA_EXCLUDEFROMCAPTURE = 0x11.
+        let aff = WINDOW_DISPLAY_AFFINITY(if on { 0 } else { 0x11 });
+        unsafe {
+            let _ = SetWindowDisplayAffinity(hwnd, aff);
+        }
+    }
+}
+
 pub fn show_popover() {
     let is_vis = POP.with(|c| c.borrow().as_ref().is_some_and(|u| u.visible));
     if !is_vis {

@@ -893,7 +893,16 @@ impl ActiveSession {
                 };
             }
         };
-        match self.backends.input.post(&events, self.cfg.mode, target) {
+        let posted = self.backends.input.post(&events, self.cfg.mode, target);
+        if posted.is_ok() {
+            // Posted keys are still in the system's queue: the app shows them a
+            // moment later. Report the line as done only once they have
+            // landed, or the next screenshot shows half the text and the model
+            // types it again.
+            let ms = (120 + 6 * events.len() as u64).min(700);
+            std::thread::sleep(Duration::from_millis(ms));
+        }
+        match posted {
             Ok(via) => CommandResult {
                 cmd_id: c.cmd_id.clone(),
                 ok: true,

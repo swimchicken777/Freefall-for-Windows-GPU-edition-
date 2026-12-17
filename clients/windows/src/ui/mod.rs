@@ -159,6 +159,7 @@ pub fn run_ui() -> i32 {
         if let Err(e) = create_popover(|ev| handle_popover_event(ev)) {
             eprintln!("popover failed: {e}");
         }
+        popover::set_visible_to_capture(state.settings.let_model_see_freefall);
 
         let open_demo = args.iter().any(|a| a == "--demo");
         let open_ob = args.iter().any(|a| a == "--onboarding") || !state.settings.onboarded;
@@ -302,6 +303,7 @@ fn sync_ui() {
         ost.buddy.speed = ctrl.state.settings.buddy_speed();
         drop(ost);
         ctrl.overlay.set_visible_to_capture(ctrl.state.settings.let_model_see_freefall);
+        popover::set_visible_to_capture(ctrl.state.settings.let_model_see_freefall);
         drop(b);
         APP.with(|c2| {
             if let Some(ref mut ctrl) = *c2.borrow_mut() {
