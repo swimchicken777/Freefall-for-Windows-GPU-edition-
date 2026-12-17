@@ -37,7 +37,6 @@ use super::d2d::{
 use super::local_model;
 use super::dpapi_keys::{
     CUSTOM_ENV_PREFIX, KEY_ENVS, KeyStore, default_base_url, is_valid_env_name, validate_base_url,
-    vendor_env_name,
 };
 use super::session_bridge::find_python_for_brain;
 use super::shortcut_recorder::ShortcutRecorder;
@@ -171,6 +170,7 @@ enum SetHit {
     RefreshClis,
     UseChatGptPlan,
     UseLocalModel,
+    ToggleAdvanced,
 }
 
 pub struct SettingsCallbacks {
@@ -204,6 +204,7 @@ struct SettingsUi {
     local_note: String,
     local_busy: bool,
     local_installed: bool,
+    advanced: bool,
     recorder: ShortcutRecorder,
     tts_status: TtsStatus,
     speech_status: SpeechModelStatus,
@@ -371,6 +372,7 @@ pub fn open_settings_at(settings: Settings, initial_tab: Option<SettingsTab>, cb
                     local_note: String::new(),
                     local_busy: false,
                     local_installed: local_model::installed(),
+                    advanced: false,
                     recorder: ShortcutRecorder::default(),
                     tts_status: TtsStatus::default(),
                     speech_status: SpeechModelStatus::default(),
@@ -506,13 +508,16 @@ fn sync_child_controls(st: &SettingsUi) {
             let _ = ShowWindow(eh, if vis { SW_SHOW } else { SW_HIDE });
         };
         // Card 1 in BrainKeys starts at y=44
-        move_edit(st.model_edit, x + 98, 205, rw - 194, 22, is_brain);
-        move_edit(st.url_edit, x + 98, 501, rw - 258, 22, is_brain);
-        move_edit(st.brain_edit, x + 98, 533, rw - 194, 22, is_brain);
+        let (model_y, keys_y, adv_y) = models_layout(st.advanced);
+        let (model_y, keys_y, adv_y) = (model_y as i32, keys_y as i32, adv_y as i32);
+        let adv = is_brain && st.advanced;
+        move_edit(st.model_edit, x + 98, model_y + 3, rw - 194, 22, is_brain);
+        move_edit(st.url_edit, x + 98, adv_y + 39, rw - 258, 22, adv);
+        move_edit(st.brain_edit, x + 98, adv_y + 71, rw - 194, 22, adv);
 
         // Card 2 in BrainKeys starts at y=230
-        move_edit(st.custom_env_edit, x + 132, 338, 200, 22, show_custom_env);
-        move_edit(st.key_edit, x + 16, 371, rw - 254, 24, is_brain);
+        move_edit(st.custom_env_edit, x + 132, keys_y + 93, 200, 22, show_custom_env);
+        move_edit(st.key_edit, x + 16, keys_y + 129, rw - 254, 24, is_brain);
 
         // VoiceShortcuts edits
         move_edit(st.stt_edit, x + 80, 141, rw - 174, 20, is_voice);
@@ -523,6 +528,14 @@ fn sync_child_controls(st: &SettingsUi) {
         move_edit(st.note_app_edit, x + 16, 102, 146, 22, is_notes);
         move_edit(st.note_text_edit, x + 174, 102, rw - 280, 22, is_notes);
     }
+}
+
+/// Where the moving parts of the Models page sit: the model field, the keys
+/// card and the Advanced line. Shared by painting and by the edit boxes.
+fn models_layout(advanced: bool) -> (f32, f32, f32) {
+    let model_y = if advanced { 208.0 } else { 180.0 };
+    let keys_y = model_y + 44.0;
+    (model_y, keys_y, keys_y + 196.0)
 }
 
 fn paint_edit_frame(canvas: &Canvas, x: f32, y: f32, w: f32, h: f32, dark: bool) {
@@ -642,9 +655,10 @@ fn paint_settings(canvas: &Canvas, w: f32, h: f32) {
                 }
                 st.hits.push(x + rw - 156.0, 63.0, 144.0, 28.0, SetHit::UseLocalModel);
 
-                // Card 2: a cloud model (y=116..238)
-                card(116.0, 122.0, false);
-                canvas.draw_text("Or a cloud model", x + 12.0, 122.0, 300.0, 18.0, TypeStyle::Caption, palette::INK2.resolve(dark), AlignH::Left, AlignV::Center, false);
+                // Card 2: a cloud model
+                let (model_y, keys_y, adv_y) = models_layout(st.advanced);
+                card(116.0, model_y + 36.0 - 116.0, false);
+                canvas.draw_text("Cloud model", x + 12.0, 122.0, 300.0, 20.0, TypeStyle::Headline, palette::INK.resolve(dark), AlignH::Left, AlignV::Center, false);
                 let presets = [
                     ("openrouter:anthropic/claude-haiku-5.5", "OpenRouter"),
                     ("openai:gpt-5.4", "OpenAI"),
@@ -659,40 +673,32 @@ fn paint_settings(canvas: &Canvas, w: f32, h: f32) {
                 ];
                 let (cur_v, _) = split_provider_spec(&st.settings.provider);
                 let pw = (rw - 24.0 - 4.0 * 6.0) / 5.0;
-                for (i, (spec, lbl)) in presets.iter().enumerate() {
+                // The five common providers; the rest show with Advanced open.
+                let shown = if st.advanced { presets.len() } else { 5 };
+                for (i, (spec, lbl)) in presets.iter().take(shown).enumerate() {
                     let px = x + 12.0 + (i % 5) as f32 * (pw + 6.0);
-                    let py = 144.0 + (i / 5) as f32 * 28.0;
+                    let py = 148.0 + (i / 5) as f32 * 28.0;
                     let (pv, _) = split_provider_spec(spec);
                     chip(px, py, pw, lbl, cur_v == pv, st.hovered == Some(SetHit::SelectPreset((*spec).into())));
                     st.hits.push(px, py, pw, 24.0, SetHit::SelectPreset((*spec).into()));
                 }
-                // The model itself (edit at y=205)
-                canvas.draw_text("Model", x + 12.0, 201.0, 82.0, 30.0, TypeStyle::Caption, palette::INK2.resolve(dark), AlignH::Left, AlignV::Center, false);
-                paint_edit_frame(canvas, x + 94.0, 202.0, rw - 186.0, 28.0, dark);
-                paint_primary_button(canvas, x + rw - 84.0, 203.0, 72.0, 26.0, "Apply", st.hovered == Some(SetHit::ApplyModelSpec), dark);
-                st.hits.push(x + rw - 84.0, 203.0, 72.0, 26.0, SetHit::ApplyModelSpec);
+                canvas.draw_text("Model", x + 12.0, model_y - 1.0, 82.0, 30.0, TypeStyle::Caption, palette::INK2.resolve(dark), AlignH::Left, AlignV::Center, false);
+                paint_edit_frame(canvas, x + 94.0, model_y, rw - 186.0, 28.0, dark);
+                paint_primary_button(canvas, x + rw - 84.0, model_y + 1.0, 72.0, 26.0, "Apply", st.hovered == Some(SetHit::ApplyModelSpec), dark);
+                st.hits.push(x + rw - 84.0, model_y + 1.0, 72.0, 26.0, SetHit::ApplyModelSpec);
 
-                // Card 3: API keys (y=246..458)
-                card(246.0, 212.0, false);
+                // Card 3: API keys
+                let k = keys_y;
+                card(k, 186.0, false);
                 let ks = KeyStore::default_store();
-                canvas.draw_text(
-                    "API keys. Encrypted on this PC and handed only to the brain Freefall starts here.",
-                    x + 12.0,
-                    254.0,
-                    rw - 24.0,
-                    18.0,
-                    TypeStyle::Caption,
-                    palette::INK2.resolve(dark),
-                    AlignH::Left,
-                    AlignV::Center,
-                    false,
-                );
+                canvas.draw_text("API keys", x + 12.0, k + 6.0, 120.0, 20.0, TypeStyle::Headline, palette::INK.resolve(dark), AlignH::Left, AlignV::Center, false);
+                canvas.draw_text("Encrypted on this PC", x + rw - 212.0, k + 6.0, 200.0, 20.0, TypeStyle::Caption, palette::INK3.resolve(dark), AlignH::Right, AlignV::Center, false);
                 let mut vendors: Vec<(&str, &str)> = KEY_ENVS.iter().map(|(v, _, _)| (*v, *v)).collect();
                 vendors.push((CUSTOM_VENDOR_ID, "+ other"));
                 let kw = (rw - 24.0 - 4.0 * 6.0) / 5.0;
                 for (i, (vid, lbl)) in vendors.iter().enumerate() {
                     let kx = x + 12.0 + (i % 5) as f32 * (kw + 6.0);
-                    let ky = 276.0 + (i / 5) as f32 * 28.0;
+                    let ky = k + 32.0 + (i / 5) as f32 * 28.0;
                     let tag = if *vid == CUSTOM_VENDOR_ID {
                         ""
                     } else {
@@ -707,79 +713,60 @@ fn paint_settings(canvas: &Canvas, w: f32, h: f32) {
                     st.hits.push(kx, ky, kw, 24.0, SetHit::SelectVendor((*vid).into()));
                 }
 
+                // One line under the chips: the custom name, a message, or the key's state.
                 if st.selected_vendor == CUSTOM_VENDOR_ID {
-                    canvas.draw_text("Variable name:", x + 12.0, 335.0, 114.0, 28.0, TypeStyle::Caption, palette::INK.resolve(dark), AlignH::Left, AlignV::Center, false);
-                    paint_edit_frame(canvas, x + 128.0, 335.0, 208.0, 28.0, dark);
-                    let custom_list = ks.list_custom_entries();
-                    if !custom_list.is_empty() {
-                        let names: Vec<String> = custom_list.into_iter().map(|(_, e)| e).collect();
-                        canvas.draw_text(
-                            &format!("Saved: {}", names.join(", ")),
-                            x + 344.0,
-                            335.0,
-                            rw - 356.0,
-                            28.0,
-                            TypeStyle::Caption,
-                            palette::LANDED.resolve(dark),
-                            AlignH::Left,
-                            AlignV::Center,
-                            false,
-                        );
-                    }
+                    canvas.draw_text("Variable name:", x + 12.0, k + 90.0, 114.0, 28.0, TypeStyle::Caption, palette::INK.resolve(dark), AlignH::Left, AlignV::Center, false);
+                    paint_edit_frame(canvas, x + 128.0, k + 90.0, 208.0, 28.0, dark);
                 } else {
-                    let env_lbl = vendor_env_name(&st.selected_vendor).unwrap_or_default();
-                    let status_txt = match ks.source(&st.selected_vendor) {
-                        Some("app") => format!("{}: saved, encrypted on this PC", st.selected_vendor),
-                        Some("env") => format!("{}: taken from the Windows environment ({env_lbl})", st.selected_vendor),
-                        _ => format!("{}: no key yet", st.selected_vendor),
-                    };
-                    let col = if ks.has(&st.selected_vendor) {
-                        palette::LANDED.resolve(dark)
+                    let (line, col) = if !st.key_note.is_empty() {
+                        (st.key_note.clone(), palette::INK2.resolve(dark))
+                    } else if !st.brain_note.is_empty() {
+                        (st.brain_note.clone(), palette::INK2.resolve(dark))
                     } else {
-                        palette::INK2.resolve(dark)
+                        match ks.source(&st.selected_vendor) {
+                            Some("app") => (format!("{}: key saved", st.selected_vendor), palette::LANDED.resolve(dark)),
+                            Some("env") => (format!("{}: key taken from the Windows environment", st.selected_vendor), palette::LANDED.resolve(dark)),
+                            _ => (format!("{}: no key yet. Paste it below and press Save key.", st.selected_vendor), palette::INK2.resolve(dark)),
+                        }
                     };
-                    canvas.draw_text(&status_txt, x + 12.0, 336.0, rw - 24.0, 24.0, TypeStyle::Caption, col, AlignH::Left, AlignV::Center, false);
+                    canvas.draw_text(&line, x + 12.0, k + 92.0, rw - 24.0, 24.0, TypeStyle::Caption, col, AlignH::Left, AlignV::Center, false);
                 }
 
-                // Key input row (edit at y=371)
-                paint_edit_frame(canvas, x + 12.0, 368.0, rw - 246.0, 30.0, dark);
+                paint_edit_frame(canvas, x + 12.0, k + 126.0, rw - 246.0, 30.0, dark);
                 let eye_lbl = if st.show_key { "Hide" } else { "Show" };
-                paint_secondary_button(canvas, x + rw - 226.0, 369.0, 56.0, 28.0, eye_lbl, st.hovered == Some(SetHit::ToggleShowKey), dark);
-                st.hits.push(x + rw - 226.0, 369.0, 56.0, 28.0, SetHit::ToggleShowKey);
-                paint_primary_button(canvas, x + rw - 164.0, 369.0, 74.0, 28.0, "Save key", st.hovered == Some(SetHit::SaveKey), dark);
-                st.hits.push(x + rw - 164.0, 369.0, 74.0, 28.0, SetHit::SaveKey);
-                paint_secondary_button(canvas, x + rw - 84.0, 369.0, 72.0, 28.0, "Remove", st.hovered == Some(SetHit::RemoveKey), dark);
-                st.hits.push(x + rw - 84.0, 369.0, 72.0, 28.0, SetHit::RemoveKey);
+                paint_secondary_button(canvas, x + rw - 226.0, k + 127.0, 56.0, 28.0, eye_lbl, st.hovered == Some(SetHit::ToggleShowKey), dark);
+                st.hits.push(x + rw - 226.0, k + 127.0, 56.0, 28.0, SetHit::ToggleShowKey);
+                paint_primary_button(canvas, x + rw - 164.0, k + 127.0, 74.0, 28.0, "Save key", st.hovered == Some(SetHit::SaveKey), dark);
+                st.hits.push(x + rw - 164.0, k + 127.0, 74.0, 28.0, SetHit::SaveKey);
+                paint_secondary_button(canvas, x + rw - 84.0, k + 127.0, 72.0, 28.0, "Remove", st.hovered == Some(SetHit::RemoveKey), dark);
+                st.hits.push(x + rw - 84.0, k + 127.0, 72.0, 28.0, SetHit::RemoveKey);
 
-                let note_msg = if !st.key_note.is_empty() {
-                    st.key_note.clone()
-                } else if !st.brain_note.is_empty() {
-                    st.brain_note.clone()
-                } else {
-                    "Pick a provider above, paste its key, then Save key. A tick marks the providers that have one.".to_string()
-                };
-                canvas.draw_text(&note_msg, x + 12.0, 406.0, rw - 24.0, 44.0, TypeStyle::Caption, palette::INK2.resolve(dark), AlignH::Left, AlignV::Top, true);
+                // Advanced: closed until asked for.
+                let a = adv_y;
+                let adv_lbl = if st.advanced { "Advanced  ▾" } else { "Advanced  ▸" };
+                let adv_col = if st.hovered == Some(SetHit::ToggleAdvanced) { palette::INK.resolve(dark) } else { palette::INK2.resolve(dark) };
+                canvas.draw_text(adv_lbl, x, a, 120.0, 22.0, TypeStyle::Label, adv_col, AlignH::Left, AlignV::Center, false);
+                st.hits.push(x, a, 120.0, 22.0, SetHit::ToggleAdvanced);
+                if st.advanced {
+                    card(a + 28.0, 72.0, false);
+                    canvas.draw_text("Base URL", x + 12.0, a + 35.0, 82.0, 30.0, TypeStyle::Caption, palette::INK2.resolve(dark), AlignH::Left, AlignV::Center, false);
+                    paint_edit_frame(canvas, x + 94.0, a + 36.0, rw - 250.0, 28.0, dark);
+                    paint_secondary_button(canvas, x + rw - 148.0, a + 37.0, 72.0, 26.0, "Save URL", st.hovered == Some(SetHit::SaveBaseUrl), dark);
+                    st.hits.push(x + rw - 148.0, a + 37.0, 72.0, 26.0, SetHit::SaveBaseUrl);
+                    paint_secondary_button(canvas, x + rw - 70.0, a + 37.0, 58.0, 26.0, "Reset", st.hovered == Some(SetHit::ResetBaseUrl), dark);
+                    st.hits.push(x + rw - 70.0, a + 37.0, 58.0, 26.0, SetHit::ResetBaseUrl);
+                    canvas.draw_text("Brain URL", x + 12.0, a + 67.0, 82.0, 30.0, TypeStyle::Caption, palette::INK2.resolve(dark), AlignH::Left, AlignV::Center, false);
+                    paint_edit_frame(canvas, x + 94.0, a + 68.0, rw - 186.0, 28.0, dark);
+                    paint_secondary_button(canvas, x + rw - 84.0, a + 69.0, 72.0, 26.0, "Connect", st.hovered == Some(SetHit::ApplyBrainUrl), dark);
+                    st.hits.push(x + rw - 84.0, a + 69.0, 72.0, 26.0, SetHit::ApplyBrainUrl);
 
-                // Advanced (y=468..)
-                canvas.draw_text("Advanced", x, 468.0, 200.0, 18.0, TypeStyle::Caption, palette::INK3.resolve(dark), AlignH::Left, AlignV::Center, false);
-                card(490.0, 72.0, false);
-                canvas.draw_text("Base URL", x + 12.0, 497.0, 82.0, 30.0, TypeStyle::Caption, palette::INK2.resolve(dark), AlignH::Left, AlignV::Center, false);
-                paint_edit_frame(canvas, x + 94.0, 498.0, rw - 250.0, 28.0, dark);
-                paint_secondary_button(canvas, x + rw - 148.0, 499.0, 72.0, 26.0, "Save URL", st.hovered == Some(SetHit::SaveBaseUrl), dark);
-                st.hits.push(x + rw - 148.0, 499.0, 72.0, 26.0, SetHit::SaveBaseUrl);
-                paint_secondary_button(canvas, x + rw - 70.0, 499.0, 58.0, 26.0, "Reset", st.hovered == Some(SetHit::ResetBaseUrl), dark);
-                st.hits.push(x + rw - 70.0, 499.0, 58.0, 26.0, SetHit::ResetBaseUrl);
-                canvas.draw_text("Brain URL", x + 12.0, 529.0, 82.0, 30.0, TypeStyle::Caption, palette::INK2.resolve(dark), AlignH::Left, AlignV::Center, false);
-                paint_edit_frame(canvas, x + 94.0, 530.0, rw - 186.0, 28.0, dark);
-                paint_secondary_button(canvas, x + rw - 84.0, 531.0, 72.0, 26.0, "Connect", st.hovered == Some(SetHit::ApplyBrainUrl), dark);
-                st.hits.push(x + rw - 84.0, 531.0, 72.0, 26.0, SetHit::ApplyBrainUrl);
-
-                paint_secondary_button(canvas, x, 574.0, 196.0, 28.0, "Detect Codex / Claude CLIs", st.hovered == Some(SetHit::RefreshClis), dark);
-                st.hits.push(x, 574.0, 196.0, 28.0, SetHit::RefreshClis);
-                paint_secondary_button(canvas, x + 206.0, 574.0, 168.0, 28.0, "Use ChatGPT Plan (Codex)", st.hovered == Some(SetHit::UseChatGptPlan), dark);
-                st.hits.push(x + 206.0, 574.0, 168.0, 28.0, SetHit::UseChatGptPlan);
-                for (i, line) in st.cli_summary.iter().take(3).enumerate() {
-                    canvas.draw_text(line, x, 608.0 + i as f32 * 18.0, rw, 18.0, TypeStyle::Caption, palette::INK2.resolve(dark), AlignH::Left, AlignV::Center, false);
+                    paint_secondary_button(canvas, x, a + 110.0, 196.0, 28.0, "Detect Codex / Claude CLIs", st.hovered == Some(SetHit::RefreshClis), dark);
+                    st.hits.push(x, a + 110.0, 196.0, 28.0, SetHit::RefreshClis);
+                    paint_secondary_button(canvas, x + 206.0, a + 110.0, 168.0, 28.0, "Use ChatGPT Plan (Codex)", st.hovered == Some(SetHit::UseChatGptPlan), dark);
+                    st.hits.push(x + 206.0, a + 110.0, 168.0, 28.0, SetHit::UseChatGptPlan);
+                    for (i, line) in st.cli_summary.iter().take(3).enumerate() {
+                        canvas.draw_text(line, x, a + 142.0 + i as f32 * 17.0, rw, 17.0, TypeStyle::Caption, palette::INK2.resolve(dark), AlignH::Left, AlignV::Center, false);
+                    }
                 }
             }
             SettingsTab::Privacy => {
@@ -1271,6 +1258,11 @@ extern "system" fn settings_wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam
                             } else {
                                 s.settings.drive_consent = false;
                             }
+                        }
+                        SetHit::ToggleAdvanced => {
+                            s.advanced = !s.advanced;
+                            resync = true;
+                            notify = false;
                         }
                         SetHit::UseLocalModel => {
                             if s.local_busy {
