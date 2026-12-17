@@ -323,6 +323,9 @@ pub struct BuddyModel {
     pub ripple: Option<(Pt, f64)>,
     pub hold_until: Option<f64>,
     pub previewing: bool,
+    /// Where the companion waits when it does not follow the pointer: it
+    /// stays out of the user's way and only leaves this spot to act.
+    pub dock: Option<Pt>,
 
     flight: Option<Flight>,
     flight_ripples: bool,
@@ -355,6 +358,7 @@ impl BuddyModel {
             ripple: None,
             hold_until: None,
             previewing: false,
+            dock: None,
             flight: None,
             flight_ripples: true,
             trace_path: None,
@@ -603,14 +607,17 @@ impl BuddyModel {
                     self.ripple = Some((f.end, now));
                 }
             }
-        } else if self.follow_pointer
+        } else if (self.follow_pointer || self.dock.is_some())
             && !matches!(self.state, BuddyState::Working | BuddyState::Waiting)
             && !self.hold_until.is_some_and(|h| now < h)
         {
-            let target = [
-                pointer[0] + buddy_constants::REST_OFFSET[0],
-                pointer[1] + buddy_constants::REST_OFFSET[1],
-            ];
+            let target = match (self.follow_pointer, self.dock) {
+                (false, Some(d)) => d,
+                _ => [
+                    pointer[0] + buddy_constants::REST_OFFSET[0],
+                    pointer[1] + buddy_constants::REST_OFFSET[1],
+                ],
+            };
             let k: f64 = 120.0;
             let damp = 2.0 * k.sqrt() * 0.72;
             let ax = k * (target[0] - p.tip[0]) - damp * self.velocity[0];

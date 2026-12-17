@@ -468,6 +468,13 @@ fn step_overlay_body(ptr: Pt) {
         };
         let mut st = rc.borrow_mut();
         let now = st.now_s();
+        // When it does not trail the pointer, the companion waits at the top
+        // centre of the main display and only leaves to act.
+        if st.buddy.dock.is_none()
+            && let Some(b) = st.panels.first().map(|p| p.bounds)
+        {
+            st.buddy.dock = Some([b[0] + b[2] / 2.0, b[1] + 56.0]);
+        }
         if let Some(id) = st.buddy.advance(ptr, now) {
             timed_out_confirm = Some(id);
         }
@@ -549,7 +556,17 @@ fn step_overlay_body(ptr: Pt) {
                 .cloned()
                 .collect();
             let tip = st.buddy.pose.tip;
-            let buddy_on_panel = st.buddy.visible
+            // Docked and with nothing to say, the companion is not drawn at
+            // all: the user's pointer is the only pointer on screen until a
+            // task starts.
+            let resting_hidden = !st.buddy.follow_pointer
+                && st.buddy.state == freefall_client_core::buddy::BuddyState::Idle
+                && st.buddy.bubble.is_none()
+                && st.buddy.confirm.is_none()
+                && st.buddy.ripple.is_none()
+                && !st.buddy.previewing;
+            let buddy_on_panel = !resting_hidden
+                && st.buddy.visible
                 && tip[0] >= bounds[0] - 80.0
                 && tip[0] <= bounds[0] + bounds[2] + 80.0
                 && tip[1] >= bounds[1] - 80.0
@@ -604,7 +621,7 @@ fn step_overlay_body(ptr: Pt) {
             let prev_tip = st.panels[idx].last_tip;
             let moved = prev_tip.is_none_or(|p| (p[0] - tip[0]).abs() > 0.5 || (p[1] - tip[1]).abs() > 0.5);
             let since = st.panels[idx].last_present.elapsed();
-            if simple && was_simple && since < if moved { FOLLOW_FRAME } else { IDLE_FRAME } {
+            if simple && was_simple && !panel_is_blank && since < if moved { FOLLOW_FRAME } else { IDLE_FRAME } {
                 perf_note(1);
                 continue;
             }
@@ -643,7 +660,9 @@ fn step_overlay_body(ptr: Pt) {
                         reduce,
                         dark,
                     );
-                    p_rects = paint_overlay_buddy(canvas, &st.buddy, bounds[0], bounds[1], bounds[2], bounds[3], dark);
+                    if !resting_hidden {
+                        p_rects = paint_overlay_buddy(canvas, &st.buddy, bounds[0], bounds[1], bounds[2], bounds[3], dark);
+                    }
                 },
             );
             for (k, v) in panel_cards {

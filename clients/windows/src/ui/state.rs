@@ -361,7 +361,9 @@ impl Default for Settings {
             countdown_s: 30,
             speed_settle: 0.5,
             show_buddy: true,
-            follow_cursor: true,
+            // Off by default: a second pointer trailing the user's own is
+            // confusing. The companion shows up when a task starts.
+            follow_cursor: false,
             drawing_on: true,
             drawings_visible: true,
             let_model_see_freefall: false,
