@@ -548,7 +548,7 @@ impl AppState {
             return Err("Drive mode needs your consent first.".into());
         }
         if mode == Mode::Background && self.settings.private_app.trim().is_empty() {
-            return Err("Background mode acts on one app: pick a Private app first.".into());
+            return Err("Background mode acts in one app: open that app first.".into());
         }
         self.settings.mode = mode;
         self.save_settings();

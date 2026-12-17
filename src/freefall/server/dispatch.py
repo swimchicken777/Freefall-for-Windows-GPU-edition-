@@ -360,6 +360,11 @@ RECOVERY_HINTS = {
     "do the job in an app that is already open (for a file, use that app's own File > Open or Import).",
     "off_target_app": "this session is limited to one app, so another app or a folder cannot be opened. Do the "
     "task inside the shared app, or tell the user with say what you need them to share.",
+    # Windows Background posts a click only to the part of the app that is
+    # visible: a point another window covers is refused (not in upstream).
+    "off_target_window": "that point is not on a visible part of the app (another window covers it, or it is "
+    "outside the app). Act on the listed elements by number instead, for example type #N \"text\" or click #N; "
+    "if that cannot work, tell the user with say to bring the app into view.",
     "element_disabled": "that element is disabled right now. Look at the screenshot for what must happen first.",
     "off_target_element": "that element is not in the app you are working in. Use the elements listed this turn.",
     "background_focus": "focusing that element would bring its app to the front, which Background mode never "

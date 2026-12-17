@@ -603,6 +603,40 @@ fn paint_popover(canvas: &Canvas, w: f32, h: f32) {
     });
 }
 
+/// The drop-down under the app row: every open app by name, the current one
+/// ticked. Returns the app picked, or None when the menu was dismissed.
+/// Runs a menu loop: call it with no state borrowed.
+pub fn choose_private_app(current: &str) -> Option<String> {
+    use windows::Win32::Foundation::POINT;
+    use windows::Win32::UI::WindowsAndMessaging::{
+        AppendMenuW, CreatePopupMenu, DestroyMenu, GetCursorPos, MF_CHECKED, MF_GRAYED, MF_STRING,
+        PostMessageW, TPM_LEFTALIGN, TPM_RETURNCMD, TPM_TOPALIGN, TrackPopupMenu, WM_NULL,
+    };
+    let owner = POP.with(|p| p.borrow().as_ref().map(|ui| ui.hwnd))?;
+    let apps = list_shareable_apps();
+    unsafe {
+        let menu = CreatePopupMenu().ok()?;
+        if apps.is_empty() {
+            let text: Vec<u16> = super::i18n::tr("No open apps").encode_utf16().chain(std::iter::once(0)).collect();
+            let _ = AppendMenuW(menu, MF_STRING | MF_GRAYED, 0, windows::core::PCWSTR(text.as_ptr()));
+        }
+        for (i, app) in apps.iter().enumerate() {
+            let text: Vec<u16> = app.exe_name.encode_utf16().chain(std::iter::once(0)).collect();
+            let flags = if app.exe_name.eq_ignore_ascii_case(current) { MF_STRING | MF_CHECKED } else { MF_STRING };
+            let _ = AppendMenuW(menu, flags, i + 1, windows::core::PCWSTR(text.as_ptr()));
+        }
+        let mut pt = POINT::default();
+        let _ = GetCursorPos(&mut pt);
+        let _ = SetForegroundWindow(owner);
+        let cmd = TrackPopupMenu(menu, TPM_TOPALIGN | TPM_LEFTALIGN | TPM_RETURNCMD, pt.x, pt.y, None, owner, None);
+        let _ = PostMessageW(Some(owner), WM_NULL, WPARAM(0), LPARAM(0));
+        let _ = DestroyMenu(menu);
+        let picked = cmd.0 as usize;
+        (picked >= 1).then(|| apps.get(picked - 1).map(|a| a.exe_name.clone())).flatten()
+    }
+}
+
+#[allow(dead_code)]
 pub fn pick_next_private_app(current: &str) -> String {
     let apps = list_shareable_apps();
     if apps.is_empty() {

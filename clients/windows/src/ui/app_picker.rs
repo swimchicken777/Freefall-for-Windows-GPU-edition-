@@ -5,9 +5,9 @@ use std::collections::BTreeSet;
 use std::path::Path;
 
 use freefall_client_core::protocol::DisplayInfo;
-use windows::Win32::Foundation::{LPARAM, RECT};
+use windows::Win32::Foundation::{HWND, LPARAM, RECT};
 use windows::Win32::Graphics::Gdi::{EnumDisplayMonitors, GetMonitorInfoW, HDC, HMONITOR, MONITORINFO};
-use windows::Win32::UI::WindowsAndMessaging::MONITORINFOF_PRIMARY;
+use windows::Win32::UI::WindowsAndMessaging::{GetWindowTextLengthW, MONITORINFOF_PRIMARY};
 use windows::core::BOOL;
 
 use crate::winlist;
@@ -62,13 +62,20 @@ pub fn list_displays() -> Vec<DisplayInfo> {
 }
 
 /// Visible non-terminal user apps currently open on the desktop.
-pub fn list_shareable_apps() -> Vec<ShareableApp> {
+/// The same apps, front-most first (the order Windows lists its windows in).
+pub fn shareable_apps_front_first() -> Vec<ShareableApp> {
     let windows = crate::win::probe::windows();
     let own_pid = std::process::id();
     let mut seen = BTreeSet::new();
     let mut out = Vec::new();
-    for (_hwnd, info) in windows {
+    for (hwnd, info) in windows {
         if !info.on_screen || info.owner.pid == own_pid {
+            continue;
+        }
+        // A real app window has a title and some size; the hidden helper
+        // windows of Windows services (svchost and the like) have neither.
+        let titled = unsafe { GetWindowTextLengthW(HWND(hwnd as *mut core::ffi::c_void)) } > 0;
+        if !titled || info.rect[2] < 160.0 || info.rect[3] < 100.0 {
             continue;
         }
         let Some(path) = crate::win::probe::image_path(info.owner.pid) else {
@@ -86,6 +93,7 @@ pub fn list_shareable_apps() -> Vec<ShareableApp> {
         if matches!(
             lower.as_str(),
             "shellexperiencehost" | "searchhost" | "startmenuexperiencehost" | "textinputhost" | "lockapp"
+                | "svchost" | "dwm" | "ctfmon" | "sihost" | "taskhostw" | "runtimebroker" | "conhost"
         ) {
             continue;
         }
@@ -97,6 +105,12 @@ pub fn list_shareable_apps() -> Vec<ShareableApp> {
             });
         }
     }
+    out
+}
+
+/// Visible non-terminal user apps currently open on the desktop, by name.
+pub fn list_shareable_apps() -> Vec<ShareableApp> {
+    let mut out = shareable_apps_front_first();
     out.sort_by(|a, b| a.exe_name.to_ascii_lowercase().cmp(&b.exe_name.to_ascii_lowercase()));
     out
 }

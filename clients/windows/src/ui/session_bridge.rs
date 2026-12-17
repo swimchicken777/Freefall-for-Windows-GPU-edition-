@@ -373,9 +373,16 @@ impl ActiveSession {
             }
             None => CaptureScope::FullScreen { display: 1 },
         };
+        // Where a (re)connect spends its time, with FREEFALL_UI_DEBUG set.
+        let t0 = Instant::now();
         let backends = crate::win::backends(target, cfg.mode == Mode::Background)?;
+        let t_backends = t0.elapsed();
         let monitor = crate::win::monitor::Monitor::start().ok();
+        let t_monitor = t0.elapsed();
         let ws = WsTransport::connect(&cfg.brain_url, Duration::from_secs(5))?;
+        if std::env::var_os("FREEFALL_UI_DEBUG").is_some() {
+            eprintln!("connect timing: backends {:?}, input monitor {:?}, websocket {:?}", t_backends, t_monitor - t_backends, t0.elapsed() - t_monitor);
+        }
         let guard = FrameGuard::new(&scope);
 
         let mut s = Self {
@@ -962,7 +969,9 @@ fn worker_loop(rx: Receiver<UiToBridge>, inbox: Arc<Mutex<VecDeque<BridgeToUi>>>
                     push_ui(&inbox, hwnd_raw, BridgeToUi::Status { status: "off".into(), detail: String::new() });
                 }
                 UiToBridge::Connect(cfg) => {
+                    let t_connect = Instant::now();
                     active = None;
+                    let t_dropped = t_connect.elapsed();
                     push_ui(&inbox, hwnd_raw, BridgeToUi::Status { status: "connecting".into(), detail: String::new() });
                     let fp = brain_fingerprint(&cfg, &KeyStore::default_store());
                     if let Some(ref mut mb) = managed_brain {
@@ -986,7 +995,12 @@ fn worker_loop(rx: Receiver<UiToBridge>, inbox: Arc<Mutex<VecDeque<BridgeToUi>>>
                             }
                         }
                     }
-                    match ActiveSession::connect(cfg) {
+                    let t_brain = t_connect.elapsed();
+                    let connected = ActiveSession::connect(cfg);
+                    if std::env::var_os("FREEFALL_UI_DEBUG").is_some() {
+                        eprintln!("reconnect timing: old session closed {:?}, brain ready {:?}, total {:?}", t_dropped, t_brain - t_dropped, t_connect.elapsed());
+                    }
+                    match connected {
                         Ok(s) => active = Some(s),
                         Err(e) => {
                             push_ui(&inbox, hwnd_raw, BridgeToUi::Status { status: "unreachable".into(), detail: e.clone() });

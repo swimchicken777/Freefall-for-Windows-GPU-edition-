@@ -63,7 +63,7 @@ use self::onboarding::{OnboardingCallbacks, open_onboarding, refresh_onboarding}
 use self::overlay::OverlayManager;
 use self::popover::{
     PopoverAction, PopoverHostEvent, PopoverSnapshot, clear_edit_text, create_popover,
-    pick_next_private_app, show_popover, toggle_popover, update_popover,
+    show_popover, toggle_popover, update_popover,
 };
 use self::session_bridge::{BridgeConfig, BridgeHandle, BridgeToUi, UiToBridge, WM_BRIDGE_EVENT};
 use self::settings::{SettingsCallbacks, SettingsTab, open_settings_at};
@@ -486,6 +486,23 @@ fn handle_popover_event(ev: PopoverHostEvent) {
                 let mut reconnect = false;
                 APP.with(|c| {
                     if let Some(ref mut ctrl) = *c.borrow_mut() {
+                        if mode == Mode::Background {
+                            // Background acts in one app. With none chosen (or the
+                            // chosen one closed) take the app used last, so the
+                            // button works; the row below it changes the app.
+                            let apps = app_picker::shareable_apps_front_first();
+                            let chosen = ctrl.state.settings.private_app.clone();
+                            if !apps.iter().any(|a| a.exe_name.eq_ignore_ascii_case(&chosen)) {
+                                ctrl.state.settings.private_app =
+                                    apps.first().map(|a| a.exe_name.clone()).unwrap_or_default();
+                            }
+                            if !ctrl.state.settings.private_app.is_empty() {
+                                ctrl.state.settings.capture_mode = CaptureScopeMode::App;
+                            }
+                        } else if ctrl.state.settings.mode == Mode::Background {
+                            // Leaving Background: the other modes see the whole screen again.
+                            ctrl.state.settings.capture_mode = CaptureScopeMode::Screen;
+                        }
                         match ctrl.state.set_mode(mode) {
                             Ok(()) => reconnect = true,
                             Err(e) => {
@@ -507,15 +524,21 @@ fn handle_popover_event(ev: PopoverHostEvent) {
                 sync_ui();
             }
             PopoverAction::CyclePrivateApp => {
-                APP.with(|c| {
-                    if let Some(ref mut ctrl) = *c.borrow_mut() {
-                        let next = pick_next_private_app(&ctrl.state.settings.private_app);
-                        ctrl.state.settings.private_app = next;
-                        ctrl.state.settings.capture_mode = CaptureScopeMode::App;
-                        ctrl.state.save_settings();
-                    }
-                });
-                reconnect_bridge();
+                // A drop-down of the open apps. The menu runs its own message
+                // loop, so nothing is borrowed while it is open.
+                let current = APP.with(|c| c.borrow().as_ref().map(|ctrl| ctrl.state.settings.private_app.clone())).unwrap_or_default();
+                if let Some(next) = popover::choose_private_app(&current)
+                    && !next.eq_ignore_ascii_case(&current)
+                {
+                    APP.with(|c| {
+                        if let Some(ref mut ctrl) = *c.borrow_mut() {
+                            ctrl.state.settings.private_app = next;
+                            ctrl.state.settings.capture_mode = CaptureScopeMode::App;
+                            ctrl.state.save_settings();
+                        }
+                    });
+                    reconnect_bridge();
+                }
                 sync_ui();
             }
             PopoverAction::StopTask => stop_active_run(),
