@@ -1390,6 +1390,21 @@ class Session:
                     f"{s['tool_calls']} tool calls, {s['interrupts']} interrupts, "
                     f"usage {s['usage']}, errors {s['errors']}"
                 )
+            # With session logging on (off by default), what Live did goes in
+            # the runs folder beside the task logs: each tool call, its
+            # arguments and its result. That is the only record of why a Live
+            # action did nothing.
+            with suppress(Exception):
+                import json as _json
+                import os as _os
+                from pathlib import Path as _Path
+
+                if _os.environ.get("FREEFALL_LOG_SESSIONS", "").lower() in ("1", "true", "yes") and agent.trace:
+                    d = _Path(_os.environ.get("FREEFALL_RUNS_DIR") or ".")
+                    d.mkdir(parents=True, exist_ok=True)
+                    (d / f"live_{int(time.time())}.json").write_text(
+                        _json.dumps(agent.trace, ensure_ascii=False, indent=1, default=str), encoding="utf-8"
+                    )
             # A replacement may have started while the old backend was closing.
             if notify and self.live is None:
                 detail = {"error": "live session closed"} if disconnected else {}
