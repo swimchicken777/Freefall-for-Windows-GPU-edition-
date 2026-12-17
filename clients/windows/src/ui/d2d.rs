@@ -131,7 +131,7 @@ impl D2DContext {
                     DWRITE_FONT_STYLE_NORMAL,
                     DWRITE_FONT_STRETCH_NORMAL,
                     size,
-                    w!("en-us"),
+                    super::i18n::locale(),
                 )
                 .or_else(|_| {
                     let fb = if mono { w!("Consolas") } else { w!("Segoe UI") };
@@ -142,7 +142,7 @@ impl D2DContext {
                         DWRITE_FONT_STYLE_NORMAL,
                         DWRITE_FONT_STRETCH_NORMAL,
                         size,
-                        w!("en-us"),
+                        super::i18n::locale(),
                     )
                 })
                 .map_err(|e| format!("CreateTextFormat: {e}"))?;
@@ -165,6 +165,9 @@ impl D2DContext {
     }
 
     pub fn measure_text(&self, text: &str, size: f32, weight: u32, mono: bool, max_width: f32) -> (f32, f32) {
+        // Measured as it will be painted: in the interface language.
+        let text = super::i18n::tr(text);
+        let text: &str = &text;
         let Ok(fmt) = self.custom_text_format(size, weight, mono, AlignH::Left, AlignV::Top, max_width < 5000.0) else {
             return (text.len() as f32 * size * 0.55, size * 1.3);
         };
@@ -634,6 +637,7 @@ impl<'a> Canvas<'a> {
         let Ok(fmt) = self.ctx.custom_text_format(size, weight, mono, align_h, align_v, wrap) else {
             return;
         };
+        let text = super::i18n::tr(text);
         let wide: Vec<u16> = text.encode_utf16().collect();
         unsafe {
             self.rt.DrawText(

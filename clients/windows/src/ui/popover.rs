@@ -212,7 +212,7 @@ pub fn create_popover(on_event: impl FnMut(PopoverHostEvent) + 'static) -> Resul
             w!("Segoe UI"),
         );
         SendMessageW(edit_hwnd, WM_SETFONT, Some(WPARAM(edit_font.0 as usize)), Some(LPARAM(1)));
-        set_edit_cue_banner(edit_hwnd, "Ask Freefall to do something");
+        set_edit_cue_banner(edit_hwnd, &super::i18n::tr("Ask Freefall to do something"));
         let orig = SetWindowLongPtrW(edit_hwnd, GWLP_WNDPROC, edit_subclass_proc as *const () as isize);
         ORIG_EDIT_PROC.with(|c| *c.borrow_mut() = Some(orig));
 

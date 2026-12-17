@@ -15,6 +15,7 @@ pub mod dpapi_keys;
 pub mod draw_paint;
 pub mod history;
 pub mod hotkeys;
+pub mod i18n;
 pub mod onboarding;
 pub mod onboarding_agent;
 pub mod onboarding_art;

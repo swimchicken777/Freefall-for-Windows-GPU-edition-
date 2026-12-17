@@ -44,6 +44,7 @@ A voice and screen computer-use agent for Windows 10/11. Hold a key, say "open N
 | **Opens and switches apps natively** | `open "Notepad"` starts an app, switches to it if it is already running, or opens a document by file name. No hunting through the Start menu with screenshots. |
 | **Asks only when it matters** | A confirmation appears before sending, deleting, paying, entering a password, or quitting and closing. Ordinary typing and clicking run without interruption. |
 | **Hold to talk** | Hold `Ctrl+Space`, speak, release. Chinese and English both work. |
+| **English or Traditional Chinese interface** | Settings → General → **Language**: follow Windows, English, or 繁體中文. |
 | **Native and small** | The client is Rust with Direct2D: one 2.6 MB program, no browser runtime. |
 
 <p align="center">

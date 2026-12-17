@@ -337,6 +337,7 @@ pub struct Settings {
     #[serde(default = "default_tts_server_url")]
     pub tts_server_url: String,
     pub theme: String, // system | light | dark
+    pub ui_language: String, // auto | en | zh-TW
     pub open_hotkey: String,
     pub talk_hotkey: String,
     pub memory_enabled: bool,
@@ -379,6 +380,7 @@ impl Default for Settings {
             tts_rate: DEFAULT_TTS_RATE.to_string(),
             tts_server_url: DEFAULT_TTS_SERVER_URL.to_string(),
             theme: "system".into(),
+            ui_language: "auto".into(),
             open_hotkey: "Ctrl+Shift+Space".into(),
             talk_hotkey: "Ctrl+Space".into(),
             memory_enabled: true,
@@ -504,6 +506,7 @@ impl AppState {
         let settings_path = dir.join("settings.json");
         let history_path = dir.join("history.json");
         let settings = Settings::load(&settings_path);
+        super::i18n::set(&settings.ui_language);
         let tasks = HistoryStore::load(&history_path);
         Self {
             settings,

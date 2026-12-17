@@ -126,6 +126,7 @@ enum SetHit {
     ToggleAutoStart,
     ToggleUpdateDaily,
     CycleTheme,
+    CycleLanguage,
     ToggleConfirmRisky,
     CycleCountdown,
     ToggleDriveConsent,
@@ -327,7 +328,7 @@ pub fn open_settings_at(settings: Settings, initial_tab: Option<SettingsTab>, cb
                     )
                     .unwrap_or_default();
                     SendMessageW(eh, WM_SETFONT, Some(WPARAM(edit_font.0 as usize)), Some(LPARAM(1)));
-                    set_edit_cue_banner(eh, cue);
+                    set_edit_cue_banner(eh, &super::i18n::tr(cue));
                     let _ = ShowWindow(eh, SW_HIDE);
                     eh
                 };
@@ -591,6 +592,8 @@ fn paint_settings(canvas: &Canvas, w: f32, h: f32) {
             SettingsTab::General => {
                 header(canvas, x, &mut y, "General", dark);
                 row_button(canvas, x, y, rw, "Theme", &st.settings.theme, st.hovered == Some(SetHit::CycleTheme), dark, &mut st.hits, SetHit::CycleTheme);
+                y += 46.0;
+                row_button(canvas, x, y, rw, "Language", super::i18n::choice_label(&st.settings.ui_language), st.hovered == Some(SetHit::CycleLanguage), dark, &mut st.hits, SetHit::CycleLanguage);
                 y += 46.0;
                 row_switch(canvas, x, y, rw, "Start brain automatically", "Starts the local brain with your model and keys", st.settings.auto_start_brain, dark, &mut st.hits, SetHit::ToggleAutoStart);
                 y += 58.0;
@@ -1237,6 +1240,10 @@ extern "system" fn settings_wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam
                             }
                             resync = true;
                             notify = false;
+                        }
+                        SetHit::CycleLanguage => {
+                            s.settings.ui_language = super::i18n::next_choice(&s.settings.ui_language).to_string();
+                            super::i18n::set(&s.settings.ui_language);
                         }
                         SetHit::CycleTheme => {
                             s.settings.theme = match s.settings.theme.as_str() {

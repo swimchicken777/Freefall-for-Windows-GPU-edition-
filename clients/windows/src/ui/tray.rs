@@ -18,7 +18,6 @@ use windows::Win32::Graphics::Gdi::{
     BI_RGB, BITMAPINFO, BITMAPINFOHEADER, CreateBitmap, CreateDIBSection, DIB_RGB_COLORS,
     DeleteObject, GetDC, HBITMAP, ReleaseDC,
 };
-use windows::core::w;
 
 pub const WM_TRAY: u32 = WM_APP + 101;
 pub const TRAY_ID: u32 = 1;
@@ -97,18 +96,18 @@ pub fn show_menu_for(owner: HWND, busy: bool) -> Option<TrayAction> {
     {
         unsafe {
             let menu = CreatePopupMenu().ok()?;
-            let _ = AppendMenuW(menu, MF_STRING, TrayAction::TogglePopover as usize, w!("Open Freefall"));
+            let _ = AppendMenuW(menu, MF_STRING, TrayAction::TogglePopover as usize, windows::core::PCWSTR(menu_text("Open Freefall").as_ptr()));
             if busy {
-                let _ = AppendMenuW(menu, MF_STRING, TrayAction::StopActive as usize, w!("Stop Active Run (Esc × 2)"));
+                let _ = AppendMenuW(menu, MF_STRING, TrayAction::StopActive as usize, windows::core::PCWSTR(menu_text("Stop Active Run (Esc × 2)").as_ptr()));
             }
-            let _ = AppendMenuW(menu, MF_STRING, TrayAction::ClearDrawings as usize, w!("Clear Screen Drawings (Esc)"));
+            let _ = AppendMenuW(menu, MF_STRING, TrayAction::ClearDrawings as usize, windows::core::PCWSTR(menu_text("Clear Screen Drawings (Esc)").as_ptr()));
             let _ = AppendMenuW(menu, MF_SEPARATOR, 0, None);
-            let _ = AppendMenuW(menu, MF_STRING, TrayAction::OpenHistory as usize, w!("History…"));
-            let _ = AppendMenuW(menu, MF_STRING, TrayAction::OpenSettings as usize, w!("Settings…"));
-            let _ = AppendMenuW(menu, MF_STRING, TrayAction::OpenOnboarding as usize, w!("Setup Guide…"));
-            let _ = AppendMenuW(menu, MF_STRING, TrayAction::OpenDemo as usize, w!("Buddy & Design Strip…"));
+            let _ = AppendMenuW(menu, MF_STRING, TrayAction::OpenHistory as usize, windows::core::PCWSTR(menu_text("History…").as_ptr()));
+            let _ = AppendMenuW(menu, MF_STRING, TrayAction::OpenSettings as usize, windows::core::PCWSTR(menu_text("Settings…").as_ptr()));
+            let _ = AppendMenuW(menu, MF_STRING, TrayAction::OpenOnboarding as usize, windows::core::PCWSTR(menu_text("Setup Guide…").as_ptr()));
+            let _ = AppendMenuW(menu, MF_STRING, TrayAction::OpenDemo as usize, windows::core::PCWSTR(menu_text("Buddy & Design Strip…").as_ptr()));
             let _ = AppendMenuW(menu, MF_SEPARATOR, 0, None);
-            let _ = AppendMenuW(menu, MF_STRING, TrayAction::Quit as usize, w!("Quit Freefall"));
+            let _ = AppendMenuW(menu, MF_STRING, TrayAction::Quit as usize, windows::core::PCWSTR(menu_text("Quit Freefall").as_ptr()));
 
             let mut pt = POINT::default();
             let _ = GetCursorPos(&mut pt);
@@ -233,4 +232,10 @@ fn create_drop_hicon(state: BuddyState) -> Result<HICON, String> {
         ReleaseDC(None, screen_dc);
         icon
     }
+}
+
+/// A menu label in the interface language, as the NUL-terminated wide string
+/// Windows wants. The caller keeps it alive for the length of the call.
+fn menu_text(text: &str) -> Vec<u16> {
+    super::i18n::tr(text).encode_utf16().chain(std::iter::once(0)).collect()
 }
