@@ -471,6 +471,22 @@ fn handle_popover_event(ev: PopoverHostEvent) {
                 APP.with(|c| {
                     if let Some(ref mut ctrl) = *c.borrow_mut() {
                         let next = !ctrl.state.live;
+                        // Live runs on its own model, with its own key: say so
+                        // here instead of switching on and failing quietly.
+                        let vendor = match ctrl.state.settings.live_provider.split(':').next().unwrap_or("") {
+                            "" | "gemini-live" | "gemini" => Some(("gemini", "Live needs a Gemini API key. Add it in Settings > Models.")),
+                            "openai-realtime" | "realtime" | "openai" => Some(("openai", "Live needs an OpenAI API key. Add it in Settings > Models.")),
+                            _ => None,
+                        };
+                        if next
+                            && let Some((vendor, msg)) = vendor
+                            && !dpapi_keys::KeyStore::default_store().has(vendor)
+                        {
+                            ctrl.state.live = false;
+                            ctrl.state.live_detail = Some(msg.into());
+                            return;
+                        }
+                        ctrl.state.live_detail = None;
                         ctrl.state.live = next;
                         ctrl.bridge.send(UiToBridge::SetLive {
                             on: next,

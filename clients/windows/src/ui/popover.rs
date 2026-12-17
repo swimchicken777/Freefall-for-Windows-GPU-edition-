@@ -511,12 +511,14 @@ fn paint_popover(canvas: &Canvas, w: f32, h: f32) {
         let dot_c = if s.live { palette::CANOPY.resolve(dark) } else { palette::INK3.resolve(dark) };
         canvas.fill_circle(pad + 3.0, y + 12.0, 3.0, dot_c);
         canvas.draw_text("Live", pad + 12.0, y, 60.0, 16.0, TypeStyle::Label, palette::INK.resolve(dark), AlignH::Left, AlignV::Center, false);
-        let live_sub = if s.live {
-            s.live_detail.as_deref().unwrap_or("Listening and watching")
-        } else {
-            "Talk while it watches and acts"
+        // A reason it is off (no key, or what the brain reported) shows too:
+        // it used to be hidden as soon as the switch went back.
+        let (live_sub, live_col) = match (&s.live_detail, s.live) {
+            (Some(d), _) => (d.as_str(), palette::HOLD_DEEP.resolve(dark)),
+            (None, true) => ("Listening and watching", palette::INK2.resolve(dark)),
+            (None, false) => ("Talk while it watches and acts", palette::INK2.resolve(dark)),
         };
-        canvas.draw_text(live_sub, pad + 12.0, y + 16.0, w - pad * 2.0 - 56.0, 14.0, TypeStyle::Caption, palette::INK2.resolve(dark), AlignH::Left, AlignV::Center, false);
+        canvas.draw_text(live_sub, pad + 12.0, y + 16.0, w - pad * 2.0 - 56.0, 14.0, TypeStyle::Caption, live_col, AlignH::Left, AlignV::Center, false);
         let sw_r = paint_canopy_switch(canvas, w - pad - 32.0, y + 6.0, s.live, dark);
         ui.hits.push(sw_r[0], sw_r[1], sw_r[2], sw_r[3], PopoverAction::ToggleLive);
         y += 38.0;

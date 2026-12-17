@@ -54,6 +54,8 @@ pub const TABLE: &[(&str, &str)] = &[
     ("Use Demo", "使用示範模式"),
     ("Live", "即時對話"),
     ("Listening and watching", "正在聆聽並觀看畫面"),
+    ("Live needs a Gemini API key. Add it in Settings > Models.", "需要 Gemini 金鑰：請到 設定 > 模型 新增"),
+    ("Live needs an OpenAI API key. Add it in Settings > Models.", "需要 OpenAI 金鑰：請到 設定 > 模型 新增"),
     ("Talk while it watches and acts", "邊說話，它邊看邊操作"),
     ("Choose the app to work in…", "選擇要操作的程式…"),
     ("What happened", "發生了什麼"),
