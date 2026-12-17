@@ -1378,6 +1378,18 @@ class Session:
         try:
             await agent.close()
         finally:
+            # Counts only (seconds heard, frames, tool calls, errors), never what
+            # was said: without this line nothing showed whether Live had heard
+            # the microphone at all.
+            with suppress(Exception):
+                s = agent.summary()
+                log(
+                    f"live ended: heard {s['audio_s']} s of microphone ({round(getattr(agent, 'voiced_s', 0.0), 1)} s loud enough to be speech), "
+                    f"{sum(1 for t in agent.trace if 'user' in t)} pieces of your speech recognised, "
+                    f"{sum(1 for t in agent.trace if 'agent' in t)} replies, sent {s['frames_sent']} frames, "
+                    f"{s['tool_calls']} tool calls, {s['interrupts']} interrupts, "
+                    f"usage {s['usage']}, errors {s['errors']}"
+                )
             # A replacement may have started while the old backend was closing.
             if notify and self.live is None:
                 detail = {"error": "live session closed"} if disconnected else {}

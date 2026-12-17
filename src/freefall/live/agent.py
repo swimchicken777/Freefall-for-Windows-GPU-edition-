@@ -340,6 +340,7 @@ class LiveAgent:
             self.metrics.audio_s += len(pcm) / 2 / 24000
             if voiced(pcm):
                 self.last_voice_t = self.s.clock.now()
+                self.voiced_s = getattr(self, "voiced_s", 0.0) + len(pcm) / 2 / 24000
             await self.backend.send_audio(pcm, 24000)
 
     def frame_gap(self) -> float:
