@@ -1,6 +1,7 @@
 """Per-run bridge from the streaming planner to an acknowledging client."""
 
 import asyncio
+import time
 import base64
 import math
 import uuid
@@ -177,7 +178,20 @@ class WireGate(SafetyGate):
             else (verdict.reason if verdict.reason.startswith("the focused element") else "")
         )
         what = f"{cmd.raw} ({target})" if target else describe_command(cmd)
-        approved = await s.request(
+        # The loop's re-plan watch stands still while the user is asked (see
+        # BrainLoop._replan_watch): the question itself changes the screen.
+        self.asking = True
+        try:
+            approved = await self._request_confirm(key, what)
+        finally:
+            self.asking = False
+            self.asked_t = time.monotonic()
+        await s.label("Working")
+        return approved is True
+
+    async def _request_confirm(self, key, what):
+        s = self.s
+        return await s.request(
             key,
             "confirm.request",
             60,
@@ -186,8 +200,6 @@ class WireGate(SafetyGate):
             summary=what + (" (held: " + ", ".join(sorted(self.held)) + ")" if self.held else ""),
             countdown_s=60,
         )
-        await s.label("Working")
-        return approved is True
 
     async def finalize(self, cmd, v):
         v = self.ordered_verdict(cmd, v)

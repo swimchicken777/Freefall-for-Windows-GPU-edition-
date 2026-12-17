@@ -134,6 +134,14 @@ fn open_modal(kind: ConsentKind, on_result: impl FnMut(bool, bool) + 'static) {
         ) {
             style_window_frame(hwnd, resolve_dark(active_theme_mode()));
             apply_window_icon(hwnd);
+            // Kept out of screen capture like the other Freefall windows: the
+            // model saw this window in its screenshot, took it for an
+            // unexpected change and re-planned instead of pressing the key
+            // that was being confirmed.
+            if std::env::var_os("FREEFALL_UI_SHOW_IN_CAPTURE").is_none() {
+                use windows::Win32::UI::WindowsAndMessaging::{SetWindowDisplayAffinity, WINDOW_DISPLAY_AFFINITY};
+                let _ = SetWindowDisplayAffinity(hwnd, WINDOW_DISPLAY_AFFINITY(0x11));
+            }
             MODAL_HWND.with(|cell| *cell.borrow_mut() = Some(hwnd));
             let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
             let _ = SetTimer(Some(hwnd), 1, 200, None);

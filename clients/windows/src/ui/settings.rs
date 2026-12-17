@@ -169,6 +169,8 @@ enum SetHit {
     CheckUpdates,
     OpenReleases,
     RefreshClis,
+    /// 0 automatic, 1 gpt-6-luna, 2 the planner model, 3 the model typed in the box, 4 offline rules.
+    SetDecider(u8),
     UseChatGptPlan,
     UseLocalModel(local_model::Tier),
     ToggleAdvanced,
@@ -288,7 +290,7 @@ pub fn open_settings_at(settings: Settings, initial_tab: Option<SettingsTab>, cb
             let _ = RegisterClassW(&wc);
             let style = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_VISIBLE | WS_CLIPCHILDREN;
             let ex = WINDOW_EX_STYLE(0);
-            let (w, h) = window_outer_size(740, 688, style, ex);
+            let (w, h) = window_outer_size(740, 724, style, ex);
             let wa = work_area();
             let px = wa.left + ((wa.right - wa.left) - w).max(0) / 2;
             let py = wa.top + ((wa.bottom - wa.top) - h).max(0) / 2;
@@ -553,7 +555,7 @@ fn sync_child_controls(st: &SettingsUi) {
 /// card and the Advanced line. Shared by painting and by the edit boxes.
 fn models_layout(advanced: bool) -> (f32, f32, f32) {
     let model_y = if advanced { 228.0 } else { 200.0 };
-    let keys_y = model_y + 44.0;
+    let keys_y = model_y + 78.0; // the model line, then the "Checked by" line
     (model_y, keys_y, keys_y + 196.0)
 }
 
@@ -682,7 +684,7 @@ fn paint_settings(canvas: &Canvas, w: f32, h: f32) {
                 }
                 // Card 2: a cloud model
                 let (model_y, keys_y, adv_y) = models_layout(st.advanced);
-                card(136.0, model_y + 36.0 - 136.0, false);
+                card(136.0, model_y + 70.0 - 136.0, false);
                 canvas.draw_text("Cloud model", x + 12.0, 142.0, 300.0, 20.0, TypeStyle::Headline, palette::INK.resolve(dark), AlignH::Left, AlignV::Center, false);
                 let presets = [
                     ("openrouter:anthropic/claude-haiku-5.5", "OpenRouter"),
@@ -711,6 +713,27 @@ fn paint_settings(canvas: &Canvas, w: f32, h: f32) {
                 paint_edit_frame(canvas, x + 94.0, model_y, rw - 186.0, 28.0, dark);
                 paint_primary_button(canvas, x + rw - 84.0, model_y + 1.0, 72.0, 26.0, "Apply", st.hovered == Some(SetHit::ApplyModelSpec), dark);
                 st.hits.push(x + rw - 84.0, model_y + 1.0, 72.0, 26.0, SetHit::ApplyModelSpec);
+                // The decision model: checks each risky step and whether the task is done.
+                let dy = model_y + 36.0;
+                canvas.draw_text("Checked by", x + 12.0, dy, 82.0, 24.0, TypeStyle::Caption, palette::INK2.resolve(dark), AlignH::Left, AlignV::Center, false);
+                let d = st.settings.decider.as_str();
+                let cur_d: u8 = if !st.settings.decider_manual {
+                    0
+                } else if d == "openai:gpt-6-luna" {
+                    1
+                } else if d == "local" {
+                    4
+                } else if d == format!("structured:{}", st.settings.provider) {
+                    2
+                } else {
+                    3
+                };
+                let dw = (rw - 106.0 - 4.0 * 6.0) / 5.0;
+                for (i, lbl) in ["Auto", "gpt-6-luna", "Same model", "Typed model", "Offline rules"].iter().enumerate() {
+                    let dx = x + 94.0 + i as f32 * (dw + 6.0);
+                    chip(dx, dy, dw, lbl, cur_d == i as u8, st.hovered == Some(SetHit::SetDecider(i as u8)));
+                    st.hits.push(dx, dy, dw, 24.0, SetHit::SetDecider(i as u8));
+                }
 
                 // Card 3: API keys
                 let k = keys_y;
@@ -1334,7 +1357,9 @@ extern "system" fn settings_wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam
                                 notify = false;
                             } else if s.local_installed[tier as usize] {
                                 s.settings.provider = tier.provider();
-                                s.settings.decider = tier.decider();
+                                if !s.settings.decider_manual {
+                                    s.settings.decider = tier.decider();
+                                }
                                 s.selected_vendor = vendor_for_provider(&s.settings.provider);
                                 populate_brain_fields(s);
                                 resync = true;
@@ -1351,9 +1376,38 @@ extern "system" fn settings_wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam
                                 });
                             }
                         }
+                        SetHit::SetDecider(which) => {
+                            let has_openai = KeyStore::default_store().has("openai");
+                            let typed = read_edit_string(s.model_edit);
+                            let pick = match which {
+                                0 => Ok(local_model::decider_for(&s.settings.provider, has_openai)),
+                                1 if !has_openai => Err("gpt-6-luna needs an OpenAI key. Save one below first."),
+                                1 => Ok("openai:gpt-6-luna".to_string()),
+                                2 => Ok(format!("structured:{}", s.settings.provider)),
+                                3 if typed.is_empty() || !typed.contains(':') => Err("Type the model in the box above first (e.g. openai:gpt-5.4), then press Typed model."),
+                                3 => Ok(format!("structured:{typed}")),
+                                _ => Ok("local".to_string()),
+                            };
+                            match pick {
+                                Ok(spec) => {
+                                    s.settings.decider_manual = which != 0;
+                                    s.brain_note = format!("Checked by: {spec}");
+                                    s.settings.decider = spec;
+                                    populate_brain_fields(s);
+                                    resync = true;
+                                }
+                                Err(e) => {
+                                    s.brain_note = e.into();
+                                    notify = false;
+                                }
+                            }
+                            s.key_note.clear();
+                        }
                         SetHit::SelectPreset(spec) => {
                             s.settings.provider = spec.clone();
-                            s.settings.decider = local_model::decider_for(&spec, KeyStore::default_store().has("openai"));
+                            if !s.settings.decider_manual {
+                                s.settings.decider = local_model::decider_for(&spec, KeyStore::default_store().has("openai"));
+                            }
                             s.local_note.clear();
                             s.selected_vendor = vendor_for_provider(&spec);
                             populate_brain_fields(s);
@@ -1367,7 +1421,9 @@ extern "system" fn settings_wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam
                                 notify = false;
                             } else {
                                 s.settings.provider = spec.clone();
-                                s.settings.decider = local_model::decider_for(&spec, KeyStore::default_store().has("openai"));
+                                if !s.settings.decider_manual {
+                                    s.settings.decider = local_model::decider_for(&spec, KeyStore::default_store().has("openai"));
+                                }
                                 let v = vendor_for_provider(&spec);
                                 if s.selected_vendor != CUSTOM_VENDOR_ID {
                                     s.selected_vendor = v;
@@ -1718,7 +1774,9 @@ extern "system" fn settings_wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam
                         s.local_installed = local_model::installed_tiers();
                         if ok {
                             s.settings.provider = s.local_tier.provider();
-                            s.settings.decider = s.local_tier.decider();
+                            if !s.settings.decider_manual {
+                                s.settings.decider = s.local_tier.decider();
+                            }
                             s.selected_vendor = vendor_for_provider(&s.settings.provider);
                             populate_brain_fields(s);
                             changed = true;

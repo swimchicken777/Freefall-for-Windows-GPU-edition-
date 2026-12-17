@@ -2062,6 +2062,14 @@ class Brain:
             f = self.ring.newest()
             if f is None or not f.changed or f.t <= request_t or f.seq <= checked_seq:
                 continue
+            asked_t = getattr(self.gate, "asked_t", None)
+            if getattr(self.gate, "asking", False) or (asked_t is not None and time.monotonic() - asked_t < 1.5):
+                # A confirmation is open or was just answered: the question
+                # window, the user's pointer and the app coming back are not
+                # a stale plan. Stopping here dropped the very line being
+                # confirmed (seen: the message typed, Enter never pressed).
+                checked_seq = f.seq
+                continue
             if self._last_dispatch_t is not None and f.t - self._last_dispatch_t < 1.0:
                 continue
             checked_seq = f.seq

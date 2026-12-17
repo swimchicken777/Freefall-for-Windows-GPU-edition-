@@ -312,6 +312,9 @@ pub struct Settings {
     pub brain_url: String,
     pub provider: String,
     pub decider: String,
+    /// The user chose the decision model in Settings: it is then never
+    /// changed with the planner.
+    pub decider_manual: bool,
     #[serde(default = "default_stt_spec")]
     pub stt: String,
     pub stt_language: String,
@@ -358,6 +361,7 @@ impl Default for Settings {
             brain_url: freefall_protocol::DEFAULT_BRAIN_URL.to_string(),
             provider: DEFAULT_PROVIDER_SPEC.to_string(),
             decider: DEFAULT_DECIDER_SPEC.to_string(),
+            decider_manual: false,
             stt: DEFAULT_STT_SPEC.to_string(),
             stt_language: String::new(),
             drive_consent: false,
@@ -422,7 +426,9 @@ impl Settings {
         }
         self.provider = best.to_string();
         self.provider_auto = if best == DEFAULT_PROVIDER_SPEC { String::new() } else { best.to_string() };
-        self.decider = super::local_model::decider_for(best, has_key("openai"));
+        if !self.decider_manual {
+            self.decider = super::local_model::decider_for(best, has_key("openai"));
+        }
         true
     }
 
