@@ -15,15 +15,15 @@ use super::dpapi_keys::data_dir;
 use super::theme::ThemeMode;
 use super::view_state::{ConnectionStatus, MenuBarActivity, ModelOffer};
 
-// Everything on this computer by default: the planner and the decision model
-// on the local GPU, speech-to-text on device, replies spoken by Windows SAPI.
-// Hosted models stay one choice away in Settings and onboarding.
-pub const DEFAULT_PROVIDER_SPEC: &str = "ollama:freefall-planner";
-/// The decision model: the same local model answering typed questions (is the
-/// task done, is this risky). Without one, a small local planner that never
-/// writes `done` repeats its last action until the brain stops it as stuck.
-pub const DEFAULT_DECIDER_SPEC: &str = "structured:ollama:freefall-planner";
-pub const DEFAULT_STT_SPEC: &str = "parakeet:v3";
+// The defaults Freefall itself ships with: its default planner through
+// OpenRouter, the OpenAI decision model, and OpenAI speech-to-text. The local
+// GPU models are one click away in Settings > Models, but they do not finish
+// tasks reliably yet, so a fresh install does not start on them.
+pub const DEFAULT_PROVIDER_SPEC: &str = "openrouter:anthropic/claude-haiku-5.5";
+/// The decision model answers typed questions (is the task done, is this
+/// risky, is the plan stale).
+pub const DEFAULT_DECIDER_SPEC: &str = "openai:gpt-6-luna";
+pub const DEFAULT_STT_SPEC: &str = "openai:gpt-4o-mini-transcribe";
 pub const DEFAULT_TTS_ENGINE: &str = "system";
 pub const DEFAULT_TTS_VOICE: &str = "en-US-ChristopherNeural";
 pub const DEFAULT_TTS_RATE: &str = "+0%";
