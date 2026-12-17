@@ -59,6 +59,7 @@ const NOTE_TEXT_INPUT_ID: usize = 6007;
 const STT_INPUT_ID: usize = 6008;
 const VOICE_INPUT_ID: usize = 6009;
 const TTS_URL_INPUT_ID: usize = 6010;
+const DECIDER_INPUT_ID: usize = 6011;
 
 const WM_TTS_ASYNC_DONE: u32 = WM_APP + 241;
 const WM_VOICE_STATUS_DONE: u32 = WM_APP + 242;
@@ -169,7 +170,7 @@ enum SetHit {
     CheckUpdates,
     OpenReleases,
     RefreshClis,
-    /// 0 automatic, 1 gpt-6-luna, 2 the planner model, 3 the model typed in the box, 4 offline rules.
+    /// 0 automatic (the default), 1 the model typed in the field.
     SetDecider(u8),
     UseChatGptPlan,
     UseLocalModel(local_model::Tier),
@@ -199,6 +200,7 @@ pub fn set_confirm_risky(on: bool) {
 struct SettingsUi {
     hwnd: HWND,
     model_edit: HWND,
+    decider_edit: HWND,
     url_edit: HWND,
     brain_edit: HWND,
     key_edit: HWND,
@@ -352,6 +354,7 @@ pub fn open_settings_at(settings: Settings, initial_tab: Option<SettingsTab>, cb
                 };
 
                 let model_edit = mk_edit(MODEL_INPUT_ID, 0, "vendor:model (e.g. openai-compatible:gpt-4o)");
+                let decider_edit = mk_edit(DECIDER_INPUT_ID, 0, "e.g. openai:gpt-6.3-astra");
                 let url_edit = mk_edit(URL_INPUT_ID, 0, "Custom https://.../v1 or http://localhost:.../v1");
                 let brain_edit = mk_edit(BRAIN_INPUT_ID, 0, "ws://127.0.0.1:8765/v1/session");
                 let key_edit = mk_edit(KEY_INPUT_ID, ES_PASSWORD as u32, "Paste secret API key…");
@@ -369,6 +372,7 @@ pub fn open_settings_at(settings: Settings, initial_tab: Option<SettingsTab>, cb
                 let ui = SettingsUi {
                     hwnd,
                     model_edit,
+                    decider_edit,
                     url_edit,
                     brain_edit,
                     key_edit,
@@ -465,6 +469,13 @@ fn populate_brain_fields(st: &SettingsUi) {
         st.settings.provider.as_str()
     };
     set_edit_string(st.model_edit, model);
+    // The decision model as the user typed it; empty while it is automatic.
+    let typed = if st.settings.decider_manual {
+        st.settings.decider.strip_prefix("structured:").unwrap_or(&st.settings.decider)
+    } else {
+        ""
+    };
+    set_edit_string(st.decider_edit, typed);
 
     let uv = url_vendor_for_ui(model, &st.selected_vendor);
     let url_val = st
@@ -533,6 +544,7 @@ fn sync_child_controls(st: &SettingsUi) {
         let (model_y, keys_y, adv_y) = (model_y as i32, keys_y as i32, adv_y as i32);
         let adv = is_brain && st.advanced;
         move_edit(st.model_edit, x + 98, model_y + 3, rw - 194, 22, is_brain);
+        move_edit(st.decider_edit, x + 98 + 82, model_y + 37, rw - 194 - 82, 22, is_brain);
         move_edit(st.url_edit, x + 98, adv_y + 39, rw - 258, 22, adv);
         move_edit(st.brain_edit, x + 98, adv_y + 71, rw - 194, 22, adv);
 
@@ -716,24 +728,12 @@ fn paint_settings(canvas: &Canvas, w: f32, h: f32) {
                 // The decision model: checks each risky step and whether the task is done.
                 let dy = model_y + 36.0;
                 canvas.draw_text("Checked by", x + 12.0, dy, 82.0, 24.0, TypeStyle::Caption, palette::INK2.resolve(dark), AlignH::Left, AlignV::Center, false);
-                let d = st.settings.decider.as_str();
-                let cur_d: u8 = if !st.settings.decider_manual {
-                    0
-                } else if d == "openai:gpt-6-luna" {
-                    1
-                } else if d == "local" {
-                    4
-                } else if d == format!("structured:{}", st.settings.provider) {
-                    2
-                } else {
-                    3
-                };
-                let dw = (rw - 106.0 - 4.0 * 6.0) / 5.0;
-                for (i, lbl) in ["Auto", "gpt-6-luna", "Same model", "Typed model", "Offline rules"].iter().enumerate() {
-                    let dx = x + 94.0 + i as f32 * (dw + 6.0);
-                    chip(dx, dy, dw, lbl, cur_d == i as u8, st.hovered == Some(SetHit::SetDecider(i as u8)));
-                    st.hits.push(dx, dy, dw, 24.0, SetHit::SetDecider(i as u8));
-                }
+                // Two ways only: automatic (the default), or the model typed in the field.
+                chip(x + 94.0, dy, 76.0, "Auto", !st.settings.decider_manual, st.hovered == Some(SetHit::SetDecider(0)));
+                st.hits.push(x + 94.0, dy, 76.0, 24.0, SetHit::SetDecider(0));
+                paint_edit_frame(canvas, x + 94.0 + 82.0, dy - 2.0, rw - 186.0 - 82.0, 28.0, dark);
+                paint_secondary_button(canvas, x + rw - 84.0, dy - 1.0, 72.0, 26.0, "Apply", st.hovered == Some(SetHit::SetDecider(1)), dark);
+                st.hits.push(x + rw - 84.0, dy - 1.0, 72.0, 26.0, SetHit::SetDecider(1));
 
                 // Card 3: API keys
                 let k = keys_y;
@@ -1378,15 +1378,16 @@ extern "system" fn settings_wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam
                         }
                         SetHit::SetDecider(which) => {
                             let has_openai = KeyStore::default_store().has("openai");
-                            let typed = read_edit_string(s.model_edit);
+                            let typed = read_edit_string(s.decider_edit).trim().to_string();
+                            // What the brain takes as it is; any other vendor:model goes
+                            // through its general route (structured:).
+                            let own = ["openai:gpt-6-luna", "local"].contains(&typed.as_str())
+                                || ["structured:", "jev", "nemotron"].iter().any(|p| typed.starts_with(p));
                             let pick = match which {
                                 0 => Ok(local_model::decider_for(&s.settings.provider, has_openai)),
-                                1 if !has_openai => Err("gpt-6-luna needs an OpenAI key. Save one below first."),
-                                1 => Ok("openai:gpt-6-luna".to_string()),
-                                2 => Ok(format!("structured:{}", s.settings.provider)),
-                                3 if typed.is_empty() || !typed.contains(':') => Err("Type the model in the box above first (e.g. openai:gpt-5.4), then press Typed model."),
-                                3 => Ok(format!("structured:{typed}")),
-                                _ => Ok("local".to_string()),
+                                _ if own => Ok(typed.clone()),
+                                _ if typed.is_empty() || !typed.contains(':') => Err("Type a model in the field first, like openai:gpt-6.3-astra, then press Apply."),
+                                _ => Ok(format!("structured:{typed}")),
                             };
                             match pick {
                                 Ok(spec) => {
