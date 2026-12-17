@@ -1083,6 +1083,13 @@ fn worker_loop(rx: Receiver<UiToBridge>, inbox: Arc<Mutex<VecDeque<BridgeToUi>>>
                     if let Some(ref mut s) = active {
                         s.live_on = on;
                         if on {
+                            // A stop (Esc, or the user taking the mouse back) leaves the
+                            // session stopped: no screen is captured and commands are
+                            // refused until the next request. A typed or spoken request
+                            // cleared that; switching Live on did not, so Live started
+                            // again saw the screen as it was at the stop and could not act.
+                            s.stopped = false;
+                            let _ = s.capture_once();
                             let _ = s.send_json(
                                 ev::LIVE_START,
                                 &LiveStart {
