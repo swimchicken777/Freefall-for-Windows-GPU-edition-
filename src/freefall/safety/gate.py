@@ -1589,6 +1589,20 @@ class SafetyGate:
             score = max(score, decided)
         return score, ms, backend
 
+    def _editor_app(self, app: str | None) -> str | None:
+        """The app, as far as the editor exemption goes. On a Mac: its bundle
+        id. On Windows: only an app the Windows client named itself
+        (`win.<program>`), so a Mac bundle id or a bare program name a model
+        could write never earns the exemption there. Otherwise None."""
+        if not app:
+            return None
+        named_by_windows_client = str(app).lower().startswith("win.")
+        if self.platform == "macos":
+            return None if named_by_windows_client else app
+        if self.platform == "windows":
+            return app if named_by_windows_client else None
+        return None
+
     async def assess(
         self,
         cmd: Command,
@@ -1621,14 +1635,17 @@ class SafetyGate:
         if (
             v is not None
             and v.reason == MULTILINE_REASON
-            and self.platform in ("macos", "windows")
+            and self.platform == "windows"
+            and self._editor_app(app)
             and not self.held_keys(held)
             and (els := self._elements(cmd, targets))
             and all(isinstance(el, dict) and editor_text_area(el, app) for el in els)
         ):
-            # The same exemption a plain Return has below: in the document of
-            # a known document app, a line break in typed text is a new line,
-            # not a send. Everything else (unknown focus, a chat box, a form,
+            # Windows only (on a Mac a typed line break asks, as upstream
+            # does). The same exemption a plain Return has below: in the
+            # document of a document app the Windows client named (Notepad,
+            # WordPad, Word), a line break in typed text is a new line, not a
+            # send. Everything else (unknown focus, a chat box, a form,
             # another app, a held modifier) still asks. The risk score and
             # the floor are still checked.
             v = None
@@ -1649,7 +1666,7 @@ class SafetyGate:
                 # plain Return (Shift at most) in a document or text area of
                 # an editor app the client named.
                 plain = self.keys_down(cmd, held) <= {"return", "shift"}
-                editor = app if plain and self.platform in ("macos", "windows") else None
+                editor = self._editor_app(app) if plain else None
                 field = next((el for el in self._elements(cmd, targets) if return_may_send(el, editor)), None)
                 if field is not None:
                     # Worded so the confirmation names it (dispatch.ask).

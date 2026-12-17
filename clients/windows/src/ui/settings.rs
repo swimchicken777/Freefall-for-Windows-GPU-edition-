@@ -169,7 +169,7 @@ enum SetHit {
     OpenReleases,
     RefreshClis,
     UseChatGptPlan,
-    UseLocalModel,
+    UseLocalModel(local_model::Tier),
     ToggleAdvanced,
 }
 
@@ -203,7 +203,8 @@ struct SettingsUi {
     notes_msg: String,
     local_note: String,
     local_busy: bool,
-    local_installed: bool,
+    local_installed: [bool; 2],
+    local_tier: local_model::Tier,
     advanced: bool,
     recorder: ShortcutRecorder,
     tts_status: TtsStatus,
@@ -270,7 +271,7 @@ pub fn open_settings_at(settings: Settings, initial_tab: Option<SettingsTab>, cb
             let _ = RegisterClassW(&wc);
             let style = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_VISIBLE | WS_CLIPCHILDREN;
             let ex = WINDOW_EX_STYLE(0);
-            let (w, h) = window_outer_size(740, 668, style, ex);
+            let (w, h) = window_outer_size(740, 688, style, ex);
             let wa = work_area();
             let px = wa.left + ((wa.right - wa.left) - w).max(0) / 2;
             let py = wa.top + ((wa.bottom - wa.top) - h).max(0) / 2;
@@ -371,7 +372,8 @@ pub fn open_settings_at(settings: Settings, initial_tab: Option<SettingsTab>, cb
                     notes_msg: String::new(),
                     local_note: String::new(),
                     local_busy: false,
-                    local_installed: local_model::installed(),
+                    local_installed: local_model::installed_tiers(),
+                    local_tier: local_model::Tier::Fast,
                     advanced: false,
                     recorder: ShortcutRecorder::default(),
                     tts_status: TtsStatus::default(),
@@ -533,7 +535,7 @@ fn sync_child_controls(st: &SettingsUi) {
 /// Where the moving parts of the Models page sit: the model field, the keys
 /// card and the Advanced line. Shared by painting and by the edit boxes.
 fn models_layout(advanced: bool) -> (f32, f32, f32) {
-    let model_y = if advanced { 208.0 } else { 180.0 };
+    let model_y = if advanced { 228.0 } else { 200.0 };
     let keys_y = model_y + 44.0;
     (model_y, keys_y, keys_y + 196.0)
 }
@@ -628,37 +630,42 @@ fn paint_settings(canvas: &Canvas, w: f32, h: f32) {
                     canvas.draw_text(label, px + 4.0, py, pw - 8.0, 24.0, TypeStyle::Caption, palette::INK.resolve(dark), AlignH::Center, AlignV::Center, false);
                 };
 
-                // Card 1: the open model on this PC (y=46..108)
-                let local_on = st.settings.provider == local_model::PROVIDER_SPEC;
-                card(46.0, 62.0, local_on);
+                // Card 1: open models on this PC (y=46..128)
+                let local_on = local_model::Tier::ALL.iter().any(|t| st.settings.provider == t.provider());
+                card(46.0, 82.0, local_on);
                 canvas.draw_text("Run on this PC", x + 12.0, 52.0, 300.0, 20.0, TypeStyle::Headline, palette::INK.resolve(dark), AlignH::Left, AlignV::Center, false);
                 let (local_sub, local_col) = if st.local_note.is_empty() {
                     (local_model::BLURB, palette::INK2.resolve(dark))
                 } else {
                     (st.local_note.as_str(), palette::LANDED.resolve(dark))
                 };
-                canvas.draw_text(local_sub, x + 12.0, 73.0, rw - 190.0, 32.0, TypeStyle::Caption, local_col, AlignH::Left, AlignV::Top, true);
-                let local_btn = if st.local_busy {
-                    "Working…"
-                } else if local_on {
-                    "In use ✓"
-                } else if st.local_installed {
-                    "Use this model"
-                } else {
-                    "Install and use"
-                };
-                let local_hov = st.hovered == Some(SetHit::UseLocalModel);
-                if local_on || st.local_busy {
-                    paint_secondary_button(canvas, x + rw - 156.0, 63.0, 144.0, 28.0, local_btn, local_hov, dark);
-                } else {
-                    paint_primary_button(canvas, x + rw - 156.0, 63.0, 144.0, 28.0, local_btn, local_hov, dark);
+                canvas.draw_text(local_sub, x + 12.0, 72.0, rw - 24.0, 18.0, TypeStyle::Caption, local_col, AlignH::Left, AlignV::Center, false);
+                let bw = (rw - 24.0 - 8.0) / 2.0;
+                for (i, tier) in local_model::Tier::ALL.iter().enumerate() {
+                    let bx = x + 12.0 + i as f32 * (bw + 8.0);
+                    let on = st.settings.provider == tier.provider();
+                    let busy = st.local_busy && st.local_tier == *tier;
+                    let label = if busy {
+                        format!("Working on {}…", tier.label())
+                    } else if on {
+                        format!("✓ In use: {}", tier.label())
+                    } else if st.local_installed[i] {
+                        format!("Use {}", tier.label())
+                    } else {
+                        format!("Install {} · {}", tier.label(), tier.size())
+                    };
+                    let hov = st.hovered == Some(SetHit::UseLocalModel(*tier));
+                    if on || st.local_busy {
+                        paint_secondary_button(canvas, bx, 95.0, bw, 26.0, &label, hov, dark);
+                    } else {
+                        paint_primary_button(canvas, bx, 95.0, bw, 26.0, &label, hov, dark);
+                    }
+                    st.hits.push(bx, 95.0, bw, 26.0, SetHit::UseLocalModel(*tier));
                 }
-                st.hits.push(x + rw - 156.0, 63.0, 144.0, 28.0, SetHit::UseLocalModel);
-
                 // Card 2: a cloud model
                 let (model_y, keys_y, adv_y) = models_layout(st.advanced);
-                card(116.0, model_y + 36.0 - 116.0, false);
-                canvas.draw_text("Cloud model", x + 12.0, 122.0, 300.0, 20.0, TypeStyle::Headline, palette::INK.resolve(dark), AlignH::Left, AlignV::Center, false);
+                card(136.0, model_y + 36.0 - 136.0, false);
+                canvas.draw_text("Cloud model", x + 12.0, 142.0, 300.0, 20.0, TypeStyle::Headline, palette::INK.resolve(dark), AlignH::Left, AlignV::Center, false);
                 let presets = [
                     ("openrouter:anthropic/claude-haiku-5.5", "OpenRouter"),
                     ("openai:gpt-5.4", "OpenAI"),
@@ -677,7 +684,7 @@ fn paint_settings(canvas: &Canvas, w: f32, h: f32) {
                 let shown = if st.advanced { presets.len() } else { 5 };
                 for (i, (spec, lbl)) in presets.iter().take(shown).enumerate() {
                     let px = x + 12.0 + (i % 5) as f32 * (pw + 6.0);
-                    let py = 148.0 + (i / 5) as f32 * 28.0;
+                    let py = 168.0 + (i / 5) as f32 * 28.0;
                     let (pv, _) = split_provider_spec(spec);
                     chip(px, py, pw, lbl, cur_v == pv, st.hovered == Some(SetHit::SelectPreset((*spec).into())));
                     st.hits.push(px, py, pw, 24.0, SetHit::SelectPreset((*spec).into()));
@@ -1223,7 +1230,7 @@ extern "system" fn settings_wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam
                         SetHit::Tab(t) => {
                             s.tab = t;
                             if t == SettingsTab::BrainKeys {
-                                s.local_installed = local_model::installed();
+                                s.local_installed = local_model::installed_tiers();
                             }
                             if t == SettingsTab::VoiceShortcuts {
                                 refresh_voice_statuses_async(s.hwnd);
@@ -1264,23 +1271,24 @@ extern "system" fn settings_wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam
                             resync = true;
                             notify = false;
                         }
-                        SetHit::UseLocalModel => {
+                        SetHit::UseLocalModel(tier) => {
+                            s.local_installed = local_model::installed_tiers();
                             if s.local_busy {
                                 notify = false;
-                            } else if local_model::installed() {
-                                s.settings.provider = local_model::PROVIDER_SPEC.into();
-                                s.settings.decider = local_model::decider_for(local_model::PROVIDER_SPEC, false);
+                            } else if s.local_installed[tier as usize] {
+                                s.settings.provider = tier.provider();
+                                s.settings.decider = tier.decider();
                                 s.selected_vendor = vendor_for_provider(&s.settings.provider);
                                 populate_brain_fields(s);
                                 resync = true;
-                                s.local_installed = true;
-                                s.local_note = "Now running on this PC.".into();
+                                s.local_note = format!("Now running on this PC: {}.", tier.label());
                             } else {
                                 s.local_busy = true;
+                                s.local_tier = tier;
                                 s.local_note = "Starting…".into();
                                 notify = false;
                                 let raw = s.hwnd.0 as isize;
-                                std::thread::spawn(move || match local_model::install(&|m| post_local(raw, m, None)) {
+                                std::thread::spawn(move || match local_model::install(tier, &|m| post_local(raw, m, None)) {
                                     Ok(()) => post_local(raw, "Installed. Now running on this PC.".into(), Some(true)),
                                     Err(e) => post_local(raw, e, Some(false)),
                                 });
@@ -1643,10 +1651,10 @@ extern "system" fn settings_wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam
                     s.local_note = text;
                     if let Some(ok) = done {
                         s.local_busy = false;
-                        s.local_installed = local_model::installed();
+                        s.local_installed = local_model::installed_tiers();
                         if ok {
-                            s.settings.provider = local_model::PROVIDER_SPEC.into();
-                            s.settings.decider = local_model::decider_for(local_model::PROVIDER_SPEC, false);
+                            s.settings.provider = s.local_tier.provider();
+                            s.settings.decider = s.local_tier.decider();
                             s.selected_vendor = vendor_for_provider(&s.settings.provider);
                             populate_brain_fields(s);
                             changed = true;

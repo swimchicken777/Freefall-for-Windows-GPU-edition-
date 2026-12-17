@@ -10,24 +10,75 @@ use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-/// The open model that is downloaded.
-pub const BASE_MODEL: &str = "qwen3-vl:8b-instruct";
-/// The name it is registered under, with a context window large enough for
-/// a screenshot plus the element list.
-pub const MODEL_NAME: &str = "freefall-planner";
-/// What the planner is set to once it is installed.
-pub const PROVIDER_SPEC: &str = "ollama:freefall-planner";
-/// A short description for the button's card.
-pub const BLURB: &str = "Qwen3-VL 8B, an open model, on this PC's GPU through Ollama. About 6 GB. Nothing leaves this PC.";
+/// The two local set-ups. Both use open Qwen3-VL models through Ollama.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Tier {
+    /// The 8B model plans and decides: the quickest answers.
+    Fast,
+    /// The 32B model plans and the 8B model decides, both on the GPU at once:
+    /// better at long tasks, a few seconds slower per step.
+    Accurate,
+}
+
+impl Tier {
+    pub const ALL: [Tier; 2] = [Tier::Fast, Tier::Accurate];
+
+    /// The open model that is downloaded.
+    pub fn base(self) -> &'static str {
+        match self {
+            Tier::Fast => "qwen3-vl:8b-instruct",
+            Tier::Accurate => "qwen3-vl:32b-instruct",
+        }
+    }
+
+    /// The name it is registered under, with a context window large enough
+    /// for a screenshot plus the element list.
+    pub fn name(self) -> &'static str {
+        match self {
+            Tier::Fast => "freefall-planner",
+            Tier::Accurate => "freefall-planner-large",
+        }
+    }
+
+    /// What the planner is set to once it is installed.
+    pub fn provider(self) -> String {
+        format!("ollama:{}", self.name())
+    }
+
+    /// The decision model that goes with it: always the small one, which
+    /// answers in a fraction of a second.
+    pub fn decider(self) -> String {
+        format!("structured:ollama:{}", Tier::Fast.name())
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Tier::Fast => "Fast (8B)",
+            Tier::Accurate => "Accurate (32B)",
+        }
+    }
+
+    pub fn size(self) -> &'static str {
+        match self {
+            Tier::Fast => "6 GB",
+            Tier::Accurate => "26 GB",
+        }
+    }
+}
+
+/// A short description for the card.
+pub const BLURB: &str = "Open Qwen3-VL models on this PC's GPU through Ollama. Nothing leaves this PC.";
 
 const NO_WINDOW: u32 = 0x0800_0000;
-const MODELFILE: &str = "FROM qwen3-vl:8b-instruct\nPARAMETER num_ctx 8192\n";
 
 /// The decision model that goes with a planner: a local planner decides
 /// locally too; a cloud planner uses the upstream default when its key is
 /// there, and otherwise answers its own decisions.
 pub fn decider_for(provider_spec: &str, has_openai_key: bool) -> String {
     let vendor = provider_spec.split(':').next().unwrap_or("");
+    if provider_spec == Tier::Accurate.provider() {
+        return Tier::Accurate.decider();
+    }
     if matches!(vendor, "ollama" | "lmstudio" | "fake") || !has_openai_key {
         format!("structured:{provider_spec}")
     } else {
@@ -48,24 +99,30 @@ pub fn ollama_exe() -> Option<PathBuf> {
     p.is_file().then_some(p)
 }
 
-/// Whether the model is already on this PC, asked from Ollama itself (its
-/// list is the only place that names models registered locally).
-pub fn installed() -> bool {
+/// Which of the two set-ups are already on this PC, asked from Ollama itself
+/// (its list is the only place that names models registered locally).
+pub fn installed_tiers() -> [bool; 2] {
     let Some(exe) = ollama_exe() else {
-        return false;
+        return [false, false];
     };
-    Command::new(exe)
+    let listed: Vec<String> = Command::new(exe)
         .arg("list")
         .stdin(Stdio::null())
         .stderr(Stdio::null())
         .creation_flags(NO_WINDOW)
         .output()
-        .is_ok_and(|o| {
+        .map(|o| {
             String::from_utf8_lossy(&o.stdout)
                 .lines()
-                .any(|l| l.split_whitespace().next().is_some_and(|name| name == MODEL_NAME || name.starts_with("freefall-planner:")))
+                .filter_map(|l| l.split_whitespace().next().map(|n| n.trim_end_matches(":latest").to_string()))
+                .collect()
         })
+        .unwrap_or_default();
+    let has = |t: Tier| listed.iter().any(|n| n == t.name());
+    // The accurate set-up needs the small model too, for its decisions.
+    [has(Tier::Fast), has(Tier::Fast) && has(Tier::Accurate)]
 }
+
 /// The last "NN%" in a piece of progress output.
 fn percent(text: &str) -> Option<String> {
     let end = text.rfind('%')?;
@@ -138,9 +195,9 @@ fn run(exe: &Path, args: &[&str], progress: &dyn Fn(String)) -> Result<(), Strin
     }
 }
 
-/// Install everything the local model needs. Blocking: call it off the UI
+/// Install everything a local set-up needs. Blocking: call it off the UI
 /// thread. `progress` gets short lines to show next to the button.
-pub fn install(progress: &dyn Fn(String)) -> Result<(), String> {
+pub fn install(tier: Tier, progress: &dyn Fn(String)) -> Result<(), String> {
     let exe = match ollama_exe() {
         Some(e) => e,
         None => {
@@ -157,29 +214,56 @@ pub fn install(progress: &dyn Fn(String)) -> Result<(), String> {
             )?
         }
     };
-    progress("Downloading the model…".into());
-    let pull = ["pull", BASE_MODEL];
-    if let Err(first) = run(&exe, &pull, progress) {
-        // Most often Ollama is installed but not running: start it and try once more.
-        let _ = Command::new(&exe)
-            .arg("serve")
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .creation_flags(NO_WINDOW)
-            .spawn();
-        std::thread::sleep(std::time::Duration::from_secs(4));
-        run(&exe, &pull, progress).map_err(|e| format!("{e} (first try: {first})"))?;
+    // The accurate set-up is the large model plus the small one.
+    let wanted: &[Tier] = if tier == Tier::Accurate { &[Tier::Fast, Tier::Accurate] } else { &[Tier::Fast] };
+    let mut have = installed_tiers();
+    have[1] = have[1] || installed_names(&exe).iter().any(|n| n == Tier::Accurate.name());
+    for &t in wanted {
+        if t == Tier::Fast && have[0] || t == Tier::Accurate && have[1] {
+            continue;
+        }
+        let what = t.label();
+        progress(format!("Downloading {what}…"));
+        let tell = |m: String| progress(m.replace("the model", what));
+        let pull = ["pull", t.base()];
+        if let Err(first) = run(&exe, &pull, &tell) {
+            // Most often Ollama is installed but not running: start it and try once more.
+            let _ = Command::new(&exe)
+                .arg("serve")
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .creation_flags(NO_WINDOW)
+                .spawn();
+            std::thread::sleep(std::time::Duration::from_secs(4));
+            run(&exe, &pull, &tell).map_err(|e| format!("{e} (first try: {first})"))?;
+        }
+        progress(format!("Preparing {what}…"));
+        let dir = std::env::temp_dir().join("freefall-local-model");
+        std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+        let modelfile = dir.join(format!("Modelfile-{}", t.name()));
+        std::fs::write(&modelfile, format!("FROM {}\nPARAMETER num_ctx 8192\n", t.base())).map_err(|e| e.to_string())?;
+        let path = modelfile.to_string_lossy().to_string();
+        run(&exe, &["create", t.name(), "-f", &path], &tell)?;
     }
-    progress("Preparing the model…".into());
-    let dir = std::env::temp_dir().join("freefall-local-model");
-    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-    let modelfile = dir.join("Modelfile");
-    std::fs::write(&modelfile, MODELFILE).map_err(|e| e.to_string())?;
-    let path = modelfile.to_string_lossy().to_string();
-    run(&exe, &["create", MODEL_NAME, "-f", &path], progress)
+    Ok(())
 }
 
+fn installed_names(exe: &Path) -> Vec<String> {
+    Command::new(exe)
+        .arg("list")
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .creation_flags(NO_WINDOW)
+        .output()
+        .map(|o| {
+            String::from_utf8_lossy(&o.stdout)
+                .lines()
+                .filter_map(|l| l.split_whitespace().next().map(|n| n.trim_end_matches(":latest").to_string()))
+                .collect()
+        })
+        .unwrap_or_default()
+}
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -194,6 +278,7 @@ mod tests {
     #[test]
     fn a_local_planner_decides_locally() {
         assert_eq!(decider_for("ollama:freefall-planner", true), "structured:ollama:freefall-planner");
+        assert_eq!(decider_for("ollama:freefall-planner-large", true), "structured:ollama:freefall-planner");
         assert_eq!(decider_for("openrouter:anthropic/claude-haiku-5.5", true), "openai:gpt-6-luna");
         assert_eq!(
             decider_for("openrouter:anthropic/claude-haiku-5.5", false),
@@ -205,8 +290,8 @@ mod tests {
     #[test]
     #[ignore]
     fn installs_for_real() {
-        let r = install(&|m| eprintln!("progress: {m}"));
+        let r = install(Tier::Accurate, &|m| eprintln!("progress: {m}"));
         assert!(r.is_ok(), "{r:?}");
-        assert!(installed());
+        assert_eq!(installed_tiers(), [true, true]);
     }
 }
