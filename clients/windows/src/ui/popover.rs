@@ -308,13 +308,14 @@ pub fn toggle_popover() {
 }
 
 pub fn clear_edit_text() {
-    POP.with(|c| {
-        if let Some(ref ui) = *c.borrow() {
-            unsafe {
-                let _ = SetWindowTextW(ui.edit_hwnd, w!(""));
-            }
+    // SetWindowTextW sends EN_CHANGE to the popover synchronously, and that
+    // handler borrows POP: take the handle first and call with POP released.
+    let edit = POP.with(|c| c.borrow().as_ref().map(|ui| ui.edit_hwnd));
+    if let Some(edit) = edit {
+        unsafe {
+            let _ = SetWindowTextW(edit, w!(""));
         }
-    });
+    }
 }
 
 pub fn show_popover() {
@@ -578,16 +579,46 @@ pub fn pick_next_private_app(current: &str) -> String {
     }
 }
 
+thread_local! {
+    static EMITTING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static PENDING: RefCell<std::collections::VecDeque<PopoverHostEvent>> =
+        const { RefCell::new(std::collections::VecDeque::new()) };
+}
+
+/// Hand an event to the host. Window messages arrive re-entrantly (a handler
+/// that changes the edit text gets EN_CHANGE before it returns), so an event
+/// raised while another is being handled, or while POP is borrowed up the
+/// stack, waits in a queue instead of panicking or being lost.
 fn emit(ev: PopoverHostEvent) {
-    let mut cb = POP.with(|c| c.borrow_mut().as_mut().and_then(|u| u.on_event.take()));
-    if let Some(ref mut f) = cb {
-        f(ev);
+    PENDING.with(|q| q.borrow_mut().push_back(ev));
+    if EMITTING.with(|e| e.replace(true)) {
+        return; // the outer call drains the queue
     }
-    POP.with(|c| {
-        if let Some(ref mut u) = *c.borrow_mut() {
-            u.on_event = cb;
+    loop {
+        let taken = POP.with(|c| match c.try_borrow_mut() {
+            Ok(mut b) => Ok(b.as_mut().and_then(|u| u.on_event.take())),
+            Err(_) => Err(()),
+        });
+        // POP is borrowed by a caller further up: leave the events queued
+        // for the next emit rather than abort the process.
+        let Ok(mut cb) = taken else { break };
+        let next = PENDING.with(|q| q.borrow_mut().pop_front());
+        if let (Some(f), Some(ev)) = (cb.as_mut(), next) {
+            f(ev);
         }
-    });
+        POP.with(|c| {
+            if let Ok(mut b) = c.try_borrow_mut()
+                && let Some(ref mut u) = *b
+                && u.on_event.is_none()
+            {
+                u.on_event = cb;
+            }
+        });
+        if PENDING.with(|q| q.borrow().is_empty()) {
+            break;
+        }
+    }
+    EMITTING.with(|e| e.set(false));
 }
 
 unsafe extern "system" fn edit_subclass_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
