@@ -267,6 +267,7 @@ pub fn open_settings_at(settings: Settings, initial_tab: Option<SettingsTab>, cb
             let wc = WNDCLASSW {
                 lpfnWndProc: Some(settings_wndproc),
                 lpszClassName: class,
+                hCursor: crate::ui::d2d::arrow_cursor(),
                 ..Default::default()
             };
             let _ = RegisterClassW(&wc);

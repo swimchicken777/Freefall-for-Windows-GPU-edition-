@@ -763,6 +763,15 @@ pub fn work_area() -> RECT {
     }
 }
 
+/// The ordinary arrow pointer, for a window class. A class registered without
+/// a cursor leaves whatever pointer was showing when the mouse came in, which
+/// right after start-up is Windows' spinning "working" pointer: the app looked
+/// busy while it was idle.
+pub fn arrow_cursor() -> windows::Win32::UI::WindowsAndMessaging::HCURSOR {
+    use windows::Win32::UI::WindowsAndMessaging::{IDC_ARROW, LoadCursorW};
+    unsafe { LoadCursorW(None, IDC_ARROW) }.unwrap_or_default()
+}
+
 /// Set a native placeholder cue banner on a Win32 `EDIT` control (stays visible
 /// even when focused until the user starts typing).
 pub fn set_edit_cue_banner(edit_hwnd: HWND, text: &str) {

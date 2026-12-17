@@ -136,6 +136,7 @@ pub fn run_ui() -> i32 {
         let wc = WNDCLASSW {
             lpfnWndProc: Some(host_wndproc),
             lpszClassName: class,
+            hCursor: crate::ui::d2d::arrow_cursor(),
             ..Default::default()
         };
         let _ = RegisterClassW(&wc);

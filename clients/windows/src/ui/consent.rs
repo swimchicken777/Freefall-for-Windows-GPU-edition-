@@ -101,6 +101,7 @@ fn open_modal(kind: ConsentKind, on_result: impl FnMut(bool, bool) + 'static) {
         let wc = WNDCLASSW {
             lpfnWndProc: Some(modal_wndproc),
             lpszClassName: class,
+            hCursor: crate::ui::d2d::arrow_cursor(),
             ..Default::default()
         };
         let _ = RegisterClassW(&wc);

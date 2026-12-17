@@ -156,6 +156,7 @@ pub fn create_popover(on_event: impl FnMut(PopoverHostEvent) + 'static) -> Resul
         let wc = WNDCLASSW {
             lpfnWndProc: Some(popover_wndproc),
             lpszClassName: class,
+            hCursor: crate::ui::d2d::arrow_cursor(),
             ..Default::default()
         };
         let _ = RegisterClassW(&wc);

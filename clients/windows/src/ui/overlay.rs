@@ -331,6 +331,7 @@ impl OverlayManager {
             let wc = WNDCLASSW {
                 lpfnWndProc: Some(overlay_wndproc),
                 lpszClassName: class,
+                hCursor: crate::ui::d2d::arrow_cursor(),
                 ..Default::default()
             };
             let _ = RegisterClassW(&wc);

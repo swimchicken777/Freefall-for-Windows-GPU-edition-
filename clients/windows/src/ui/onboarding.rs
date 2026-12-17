@@ -128,6 +128,7 @@ pub fn open_onboarding(
             let wc = WNDCLASSW {
                 lpfnWndProc: Some(ob_wndproc),
                 lpszClassName: class,
+                hCursor: crate::ui::d2d::arrow_cursor(),
                 ..Default::default()
             };
             let _ = RegisterClassW(&wc);

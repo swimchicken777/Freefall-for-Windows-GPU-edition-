@@ -101,6 +101,7 @@ pub fn open_share_dialog(record: &TaskRecord, on_copy: impl FnMut(&str) + 'stati
             let wc = WNDCLASSW {
                 lpfnWndProc: Some(share_wndproc),
                 lpszClassName: class,
+                hCursor: crate::ui::d2d::arrow_cursor(),
                 ..Default::default()
             };
             let _ = RegisterClassW(&wc);

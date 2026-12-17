@@ -30,6 +30,7 @@ impl DemoStage {
             let wc = WNDCLASSW {
                 lpfnWndProc: Some(wndproc),
                 lpszClassName: class,
+                hCursor: crate::ui::d2d::arrow_cursor(),
                 ..Default::default()
             };
             let _ = RegisterClassW(&wc);

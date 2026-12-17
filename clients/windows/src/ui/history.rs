@@ -78,6 +78,7 @@ pub fn open_history(tasks: Vec<TaskRecord>, cb: HistoryCallbacks) {
             let wc = WNDCLASSW {
                 lpfnWndProc: Some(hist_wndproc),
                 lpszClassName: class,
+                hCursor: crate::ui::d2d::arrow_cursor(),
                 ..Default::default()
             };
             let _ = RegisterClassW(&wc);
