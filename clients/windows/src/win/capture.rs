@@ -14,7 +14,13 @@ use std::time::{Duration, Instant};
 use freefall_client_core::backend::{Capture, Frame};
 use freefall_client_core::privacy::{CapturePlan, TargetBinding, WindowInfo};
 use freefall_client_core::protocol::DisplayInfo;
-use windows::Graphics::Capture::{Direct3D11CaptureFramePool, GraphicsCaptureItem, GraphicsCaptureSession};
+use std::sync::{Arc, Mutex};
+
+use windows::Foundation::TypedEventHandler;
+use windows::Graphics::Capture::{
+    Direct3D11CaptureFrame, Direct3D11CaptureFramePool, GraphicsCaptureItem, GraphicsCaptureSession,
+};
+use windows::core::IInspectable;
 use windows::Graphics::DirectX::Direct3D11::IDirect3DDevice;
 use windows::Graphics::DirectX::DirectXPixelFormat;
 use windows::Graphics::SizeInt32;
@@ -131,13 +137,34 @@ struct Stream {
     session: GraphicsCaptureSession,
     size: SizeInt32,
     last: Option<Bgra>,
+    /// The newest frame Windows delivered, taken from the pool as it arrives.
+    /// The pool has a few buffers and drops new frames while they are all in
+    /// use: left undrained while a command ran, it kept the oldest frames
+    /// of that time and the screenshot after typing showed the first letters.
+    newest: Arc<Mutex<Option<Direct3D11CaptureFrame>>>,
 }
 
 impl Stream {
     fn open(d3d: &D3d, item: GraphicsCaptureItem) -> Result<Stream, String> {
         let size = item.Size().map_err(err("item size"))?;
         let pool =
-            Direct3D11CaptureFramePool::CreateFreeThreaded(&d3d.winrt, FORMAT, 2, size).map_err(err("frame pool"))?;
+            Direct3D11CaptureFramePool::CreateFreeThreaded(&d3d.winrt, FORMAT, 3, size).map_err(err("frame pool"))?;
+        let newest: Arc<Mutex<Option<Direct3D11CaptureFrame>>> = Arc::new(Mutex::new(None));
+        let slot = newest.clone();
+        // Runs on a system thread for every frame: keep only the newest, and
+        // give the older one's buffer back at once.
+        pool.FrameArrived(&TypedEventHandler::<Direct3D11CaptureFramePool, IInspectable>::new(move |pool, _| {
+            if let Some(pool) = pool.as_ref() {
+                while let Ok(f) = pool.TryGetNextFrame() {
+                    let old = slot.lock().unwrap_or_else(|e| e.into_inner()).replace(f);
+                    if let Some(old) = old {
+                        let _ = old.Close();
+                    }
+                }
+            }
+            Ok(())
+        }))
+        .map_err(err("frame arrived"))?;
         let session = pool.CreateCaptureSession(&item).map_err(err("session"))?;
         session.StartCapture().map_err(err("start"))?;
         Ok(Stream {
@@ -145,6 +172,7 @@ impl Stream {
             session,
             size,
             last: None,
+            newest,
         })
     }
 
@@ -159,7 +187,9 @@ impl Stream {
                 Duration::ZERO
             };
         loop {
-            let mut newest = None;
+            // What the arrival handler holds is older than anything still
+            // in the pool, so the pool is read after it.
+            let mut newest = self.newest.lock().unwrap_or_else(|e| e.into_inner()).take();
             while let Ok(f) = self.pool.TryGetNextFrame() {
                 if let Some(old) = newest.replace(f) {
                     let _ = old.Close();
@@ -182,7 +212,7 @@ impl Stream {
                     if content.Width != self.size.Width || content.Height != self.size.Height {
                         // The window or monitor changed size: new buffers for the next frames.
                         self.pool
-                            .Recreate(&d3d.winrt, FORMAT, 2, content)
+                            .Recreate(&d3d.winrt, FORMAT, 3, content)
                             .map_err(err("recreate"))?;
                         self.size = content;
                     }
