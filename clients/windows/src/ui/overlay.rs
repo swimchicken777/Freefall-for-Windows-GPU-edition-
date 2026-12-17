@@ -557,15 +557,11 @@ fn step_overlay_body(ptr: Pt) {
                 .cloned()
                 .collect();
             let tip = st.buddy.pose.tip;
-            // Docked and with nothing to say, the companion is not drawn at
-            // all: the user's pointer is the only pointer on screen until a
-            // task starts.
-            let resting_hidden = !st.buddy.follow_pointer
-                && st.buddy.state == freefall_client_core::buddy::BuddyState::Idle
-                && st.buddy.bubble.is_none()
-                && st.buddy.confirm.is_none()
-                && st.buddy.ripple.is_none()
-                && !st.buddy.previewing;
+            // Docked and idle, the companion stays on screen (the user asked
+            // for it: it used to appear only while listening or working, so
+            // nothing showed that Freefall was there). It rests at its dock
+            // and does not move.
+            let resting_hidden = false;
             let buddy_on_panel = !resting_hidden
                 && st.buddy.visible
                 && tip[0] >= bounds[0] - 80.0
