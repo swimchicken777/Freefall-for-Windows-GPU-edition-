@@ -105,6 +105,9 @@ pub struct PopoverSnapshot {
     pub active_elapsed: f64,
     pub active_steps: Vec<(String, StepStatus, f64)>,
     pub recent: Vec<(String, bool, f64, f64)>, // title, landed, dur, age_s
+    /// What was asked before, newest first, each text once: the Up key in
+    /// the ask field walks back through these.
+    pub asked: Vec<String>,
     pub dark: bool,
 }
 
@@ -141,6 +144,16 @@ impl PopoverSnapshot {
                 .into_iter()
                 .map(|t| (t.title.clone(), t.landed(), t.duration(now), (now - t.started_unix).max(0.0)))
                 .collect(),
+            asked: {
+                let mut seen = std::collections::HashSet::new();
+                st.tasks
+                    .iter()
+                    .map(|t| t.title.trim())
+                    .filter(|t| !t.is_empty() && seen.insert(t.to_string()))
+                    .take(50)
+                    .map(str::to_string)
+                    .collect()
+            },
             dark,
         }
     }
@@ -720,9 +733,62 @@ fn emit(ev: PopoverHostEvent) {
     EMITTING.with(|e| e.set(false));
 }
 
+thread_local! {
+    /// Up/Down in the ask field: which earlier text is shown (None: the
+    /// user's own draft), and that draft, to come back to with Down.
+    static RECALL: RefCell<(Option<usize>, String)> = const { RefCell::new((None, String::new())) };
+}
+
+/// Up shows the text asked before the one shown, Down the one after; past the
+/// newest, Down gives back what was being typed.
+fn recall_asked(edit: HWND, older: bool) {
+    let asked = POP.with(|p| p.borrow().as_ref().map(|ui| ui.snapshot.asked.clone())).unwrap_or_default();
+    let text = RECALL.with(|r| {
+        let mut r = r.borrow_mut();
+        let next = match (r.0, older) {
+            (None, true) => {
+                let mut buf = [0u16; 2048];
+                let len = unsafe { GetWindowTextW(edit, &mut buf) }.max(0) as usize;
+                r.1 = String::from_utf16_lossy(&buf[..len.min(buf.len())]);
+                Some(0)
+            }
+            (Some(i), true) => Some(i + 1),
+            (Some(0), false) => None,
+            (Some(i), false) => Some(i - 1),
+            (None, false) => return None,
+        };
+        match next {
+            Some(i) if i >= asked.len() => None, // nothing older: stay
+            Some(i) => {
+                r.0 = Some(i);
+                Some(asked[i].clone())
+            }
+            None => {
+                r.0 = None;
+                Some(std::mem::take(&mut r.1))
+            }
+        }
+    });
+    if let Some(text) = text {
+        let wide: Vec<u16> = text.encode_utf16().chain(std::iter::once(0)).collect();
+        unsafe {
+            let _ = SetWindowTextW(edit, windows::core::PCWSTR(wide.as_ptr()));
+            // EM_SETSEL: the caret at the end, ready to edit or send.
+            let end = wide.len() - 1;
+            SendMessageW(edit, 0x00B1, Some(WPARAM(end)), Some(LPARAM(end as isize)));
+        }
+        emit(PopoverHostEvent::DraftChanged(text));
+    }
+}
+
 unsafe extern "system" fn edit_subclass_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
     if msg == WM_KEYDOWN && wparam.0 == VK_RETURN.0 as usize {
+        RECALL.with(|r| *r.borrow_mut() = (None, String::new()));
         emit(PopoverHostEvent::Action(PopoverAction::SubmitAsk));
+        return LRESULT(0);
+    }
+    if msg == WM_KEYDOWN && (wparam.0 == 0x26 || wparam.0 == 0x28) {
+        recall_asked(hwnd, wparam.0 == 0x26);
         return LRESULT(0);
     }
     let orig = ORIG_EDIT_PROC.with(|c| *c.borrow());
