@@ -10,7 +10,7 @@ use freefall_client_core::draw_geometry::Rect;
 use windows::Win32::Graphics::Direct2D::ID2D1PathGeometry;
 
 use super::d2d::{AlignH, AlignV, Canvas};
-use super::theme::{Rgba, TypeStyle, gradient_colors, palette, radius, reduce_motion, state_dot_color, surface_fill, surface_stroke};
+use super::theme::{Rgba, TypeStyle, palette, radius, reduce_motion, surface_fill, surface_stroke};
 
 pub fn drop_geometry(canvas: &Canvas, x: f32, y: f32, size: f32) -> Option<ID2D1PathGeometry> {
     let k = size / 28.0;
@@ -39,6 +39,25 @@ pub fn drop_geometry(canvas: &Canvas, x: f32, y: f32, size: f32) -> Option<ID2D1
     })
 }
 
+/// This app's own companion colours: a cool aurora (teal to green), amber
+/// while it waits for the user, red on a problem.
+fn orb_colors(state: BuddyState, dark: bool) -> [Rgba; 3] {
+    let lift = if dark { 1.0 } else { 0.92 };
+    let c = |hex: u32| {
+        let v = Rgba::from_hex(hex, 1.0);
+        Rgba { r: v.r * lift, g: v.g * lift, b: v.b * lift, a: 1.0 }
+    };
+    match state {
+        BuddyState::Waiting | BuddyState::Paused => [c(0xFFD36B), c(0xFFB020), c(0xE08A00)],
+        BuddyState::Error => [c(0xFF8FA3), c(0xFF4D6D), c(0xC9184A)],
+        BuddyState::Done => [c(0xB7F36B), c(0x5ED66A), c(0x1FA971)],
+        _ => [c(0x8CF5E0), c(0x2ED3B7), c(0x119C8D)],
+    }
+}
+
+/// The companion: a glowing orb. `x`, `y` and `size` keep the meaning they
+/// had for the old pointer shape (its box), so the orb's centre is where that
+/// shape's round body was and everything placed around it still lines up.
 pub fn paint_drop(
     canvas: &Canvas,
     x: f32,
@@ -53,118 +72,92 @@ pub fn paint_drop(
     tilt_deg: f64,
     scale: f64,
 ) {
+    let _ = tilt_deg; // an orb has no direction to lean
     let k = size / 28.0;
     let reduce = reduce_motion();
-    let eff_scale = scale as f32 * (1.0 + 0.035 * breath as f32);
-    let eff_size = size * eff_scale;
-    let dx = x - (eff_size - size) * (16.0 / 28.0);
-    let dy = y - (eff_size - size) * (16.0 / 28.0) - 1.5 * breath as f32 * k;
-    let ek = eff_size / 28.0;
-    let cx = dx + 16.0 * ek;
-    let cy = dy + 16.0 * ek;
+    let ek = k * scale as f32 * (1.0 + 0.04 * breath as f32);
+    let cx = x + 16.0 * k;
+    let cy = y + 16.0 * k - 1.2 * breath as f32 * k;
+    let r = 9.5 * ek;
+    let cols = orb_colors(state, dark);
 
-    // Listening concentric rings
+    // Soft halo, three falling layers.
+    for (mul, alpha) in [(2.3f32, 0.05f32), (1.8, 0.09), (1.4, 0.15)] {
+        canvas.fill_circle(cx, cy, r * mul, cols[1].with_alpha(alpha));
+    }
+
+    // Listening: rings that follow the voice.
     if state == BuddyState::Listening {
-        let canopy = palette::CANOPY.resolve(dark);
-        let r1 = 11.0 * ek * if reduce { 1.3 } else { 1.0 + mic_level as f32 * 0.9 };
-        let a1 = if reduce { 0.2 + mic_level as f32 * 0.5 } else { 0.55 };
-        canvas.stroke_circle(cx, cy, r1, canopy.with_alpha(a1), 1.6 * ek);
+        let level = mic_level as f32;
+        let r1 = r * if reduce { 1.5 } else { 1.35 + level * 1.0 };
+        canvas.stroke_circle(cx, cy, r1, cols[0].with_alpha(if reduce { 0.3 + level * 0.5 } else { 0.6 }), 1.6 * ek);
         if !reduce {
-            let r2 = 11.0 * ek * (1.3 + mic_level as f32 * 1.3);
-            canvas.stroke_circle(cx, cy, r2, canopy.with_alpha(0.22), 1.2 * ek);
+            canvas.stroke_circle(cx, cy, r * (1.75 + level * 1.5), cols[0].with_alpha(0.25), 1.2 * ek);
         }
     }
 
-    // Done burst ring
+    // Done: one ring going out.
     if let Some(b) = burst_elapsed
         && (0.0..0.6).contains(&b)
     {
         let u = (b / 0.6) as f32;
-        let landed = palette::LANDED.resolve(dark).with_alpha(0.5 * (1.0 - u));
-        canvas.stroke_circle(cx, cy, 11.0 * ek * (0.6 + 1.6 * u), landed, 2.0 * ek);
+        canvas.stroke_circle(cx, cy, r * (0.8 + 1.9 * u), cols[1].with_alpha(0.55 * (1.0 - u)), 2.0 * ek);
     }
 
-    // Apply tilt around (cx, cy) via D2D transform
-    let prev_xform = unsafe {
-        let mut m = windows_numerics::Matrix3x2::default();
-        canvas.rt.GetTransform(&mut m);
-        m
-    };
-    if tilt_deg.abs() > 0.01 {
-        let rad = (tilt_deg as f32).to_radians();
-        let (s, c) = rad.sin_cos();
-        let rot = windows_numerics::Matrix3x2 {
-            M11: c,
-            M12: s,
-            M21: -s,
-            M22: c,
-            M31: cx - cx * c + cy * s,
-            M32: cy - cx * s - cy * c,
-        };
-        // Compose with the surface's own transform (a partial redraw shifts
-        // the origin) instead of replacing it.
-        unsafe { canvas.rt.SetTransform(&(rot * prev_xform)) };
-    }
-
-    if let Some(geo) = drop_geometry(canvas, dx, dy, eff_size) {
-        // State glow
-        let glow_c = match state {
-            BuddyState::Waiting | BuddyState::Paused => palette::HOLD.resolve(dark).with_alpha(0.25),
-            BuddyState::Error => palette::CUTAWAY.resolve(dark).with_alpha(0.25),
-            BuddyState::Working => palette::CANOPY.resolve(dark).with_alpha(0.32),
-            _ => palette::CANOPY.resolve(dark).with_alpha(0.22),
-        };
-        canvas.stroke_path(&geo, glow_c, 4.5 * ek, false);
-
-        // Body gradient
-        let cols = gradient_colors(state, dark);
+    // Body.
+    let body = canvas.build_path(|pb| {
+        pb.begin_filled(cx + r, cy);
+        let steps = 48;
+        for i in 1..steps {
+            let a = 2.0 * PI * (i as f32 / steps as f32);
+            pb.line_to(cx + r * a.cos(), cy + r * a.sin());
+        }
+        pb.end_closed();
+    });
+    if let Some(geo) = body {
         canvas.fill_path_linear_gradient(
             &geo,
-            [dx, dy],
-            [dx + eff_size, dy + eff_size],
-            &[(0.0, cols[0]), (0.5, cols[1]), (1.0, cols[2])],
+            [cx - r, cy - r],
+            [cx + r, cy + r],
+            &[(0.0, cols[0]), (0.55, cols[1]), (1.0, cols[2])],
         );
+    } else {
+        canvas.fill_circle(cx, cy, r, cols[1]);
+    }
+    // A light from the upper left, and a thin rim.
+    canvas.fill_circle(cx - r * 0.32, cy - r * 0.36, r * 0.34, Rgba::WHITE.with_alpha(0.38));
+    canvas.stroke_circle(cx, cy, r, Rgba::WHITE.with_alpha(0.85), 1.3 * ek);
 
-        // Thinking shimmer highlight
-        if state == BuddyState::Thinking && !reduce {
-            let phase = ((time_s % 1.1) / 1.1) as f32;
-            let sx = dx + (-10.0 + 42.0 * phase) * ek;
-            canvas.fill_circle(
-                sx.clamp(dx + 6.0 * ek, dx + 22.0 * ek),
-                cy,
-                5.0 * ek,
-                palette::SKY.resolve(dark).with_alpha(0.35),
+    // Thinking or working: an arc turning around the orb.
+    if matches!(state, BuddyState::Thinking | BuddyState::Working) {
+        // Reduced in f64 first: the clock is large, and an f32 that big cannot hold the small steps along the arc.
+        let speed = if state == BuddyState::Working { 5.2 } else { 3.2 };
+        let turn = if reduce { 0.0 } else { (time_s * speed).rem_euclid(2.0 * std::f64::consts::PI) as f32 };
+        let ring = r * 1.62;
+        let (span, steps) = (PI * 1.25, 22);
+        for i in 0..steps {
+            let a0 = turn + span * (i as f32 / steps as f32);
+            let a1 = turn + span * ((i + 1) as f32 / steps as f32);
+            let fade = (i + 1) as f32 / steps as f32;
+            canvas.draw_line(
+                [cx + ring * a0.cos(), cy + ring * a0.sin()],
+                [cx + ring * a1.cos(), cy + ring * a1.sin()],
+                Rgba::WHITE.with_alpha(0.10 + 0.88 * fade * fade),
+                2.4 * ek,
+                false,
             );
         }
-
-        // Specular highlight
-        canvas.fill_circle(dx + 12.0 * ek, dy + 12.0 * ek, 3.2 * ek, Rgba::WHITE.with_alpha(0.35));
-
-        // White outline
-        canvas.stroke_path(&geo, Rgba::WHITE.with_alpha(0.95), 1.6 * ek, false);
     }
 
-    // Inner glyph
+    // What it is doing, in the middle.
     match state {
         BuddyState::Paused | BuddyState::Waiting => {
             canvas.fill_round_rect(cx - 3.3 * ek, cy - 3.5 * ek, 2.2 * ek, 7.0 * ek, 0.8 * ek, Rgba::WHITE);
             canvas.fill_round_rect(cx + 1.1 * ek, cy - 3.5 * ek, 2.2 * ek, 7.0 * ek, 0.8 * ek, Rgba::WHITE);
         }
         BuddyState::Error => {
-            canvas.draw_text_custom(
-                "!",
-                cx - 6.0 * ek,
-                cy - 7.0 * ek,
-                12.0 * ek,
-                14.0 * ek,
-                10.0 * ek,
-                800,
-                false,
-                Rgba::WHITE,
-                AlignH::Center,
-                AlignV::Center,
-                false,
-            );
+            canvas.fill_round_rect(cx - 0.9 * ek, cy - 4.2 * ek, 1.8 * ek, 5.4 * ek, 0.9 * ek, Rgba::WHITE);
+            canvas.fill_circle(cx, cy + 3.4 * ek, 1.1 * ek, Rgba::WHITE);
         }
         BuddyState::Done => {
             canvas.draw_line([cx - 3.2 * ek, cy + 0.3 * ek], [cx - 0.8 * ek, cy + 2.7 * ek], Rgba::WHITE, 1.8 * ek, false);
@@ -173,11 +166,15 @@ pub fn paint_drop(
         _ => {}
     }
 
-    if tilt_deg.abs() > 0.01 {
-        unsafe { canvas.rt.SetTransform(&prev_xform) };
+    // Where it acts: a small mark at the point the old shape's tip was (the
+    // exact pixel a click lands on), joined to the orb.
+    if state == BuddyState::Working {
+        let (tx, ty) = (x + 3.0 * k, y + 3.0 * k);
+        canvas.draw_line([tx, ty], [cx - r * 0.7, cy - r * 0.7], cols[1].with_alpha(0.55), 1.2 * k, false);
+        canvas.fill_circle(tx, ty, 2.6 * k, Rgba::WHITE.with_alpha(0.95));
+        canvas.fill_circle(tx, ty, 1.5 * k, cols[2]);
     }
 }
-
 pub fn paint_overlay_buddy(
     canvas: &Canvas,
     model: &BuddyModel,
@@ -228,6 +225,15 @@ pub fn paint_overlay_buddy(
         return (None, None, None, None);
     }
 
+    // Larger while it rests at its place at the top of the screen, normal
+    // size when it flies to where it acts.
+    let at_rest = match model.dock {
+        Some(d) if !model.follow_pointer => {
+            let dist = ((pose.tip[0] - d[0]).powi(2) + (pose.tip[1] - d[1]).powi(2)).sqrt();
+            (1.0 - dist / 220.0).clamp(0.0, 1.0)
+        }
+        _ => 0.0,
+    };
     paint_drop(
         canvas,
         tip_x - 3.0 + pose.shake as f32,
@@ -240,14 +246,22 @@ pub fn paint_overlay_buddy(
         pose.breath,
         model.burst_start.map(|bs| pose.time - bs),
         pose.tilt,
-        pose.scale,
+        pose.scale * (1.0 + 0.9 * at_rest),
     );
 
     if let Some(ref bubble) = model.bubble {
         paint_speech_bubble(canvas, [cx, cy], screen_w as f32, bubble, pose.time, dark);
     }
 
-    let pill_center = [cx, cy + buddy_constants::PILL_GAP as f32 + 15.0];
+    let pill_center = [cx, cy + buddy_constants::PILL_GAP as f32 + 15.0 + 12.0 * at_rest as f32];
+    // The pill names the request ("Open Notepad and ..."), not only the state.
+    let pill_text: String = if model.task_title.is_empty() {
+        model.label_text.clone()
+    } else if model.task_title.chars().count() > 42 {
+        model.task_title.chars().take(41).chain(std::iter::once('…')).collect()
+    } else {
+        model.task_title.clone()
+    };
     if let Some(ref c) = model.confirm {
         let rem = c.remaining(pose.time);
         let (pr, cancel_r, now_r) = paint_confirm_pill(
@@ -261,8 +275,8 @@ pub fn paint_overlay_buddy(
         );
         let to_global = |r: Rect| [r[0] + origin_x, r[1] + origin_y, r[2], r[3]];
         return (Some(to_global(pr)), None, Some(to_global(cancel_r)), Some(to_global(now_r)));
-    } else if model.state != BuddyState::Idle && !model.label_text.is_empty() {
-        let (pr, stop_r) = paint_label_pill(canvas, pill_center, model.state, &model.label_text, pose.time, dark);
+    } else if model.state != BuddyState::Idle && !pill_text.is_empty() {
+        let (pr, stop_r) = paint_label_pill(canvas, pill_center, model.state, &pill_text, pose.time, dark);
         let to_global = |r: Rect| [r[0] + origin_x, r[1] + origin_y, r[2], r[3]];
         return (Some(to_global(pr)), Some(to_global(stop_r)), None, None);
     }
@@ -283,16 +297,16 @@ pub fn paint_label_pill(
         TypeStyle::Label.size(),
         TypeStyle::Label.weight(),
         false,
-        240.0,
+        460.0,
     );
-    let h = 26.0f32;
+    let h = 30.0f32;
     let w = 10.0 + 6.0 + 7.0 + tw + 7.0 + 18.0 + 4.0;
     let x = center[0] - w / 2.0;
     let y = center[1] - h / 2.0;
     let (stroke_c, stroke_w) = surface_stroke(dark);
     canvas.floating_surface(x, y, w, h, h / 2.0, surface_fill(dark), stroke_c, stroke_w);
 
-    let mut dot = state_dot_color(state, dark);
+    let mut dot = orb_colors(state, dark)[1];
     if state == BuddyState::Listening {
         dot = dot.with_alpha(0.55 + 0.45 * (2.0 * std::f64::consts::PI * time_s / 1.2).cos() as f32);
     }

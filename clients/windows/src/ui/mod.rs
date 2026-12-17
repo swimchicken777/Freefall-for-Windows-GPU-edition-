@@ -326,6 +326,7 @@ fn sync_ui() {
         ost.buddy.visible = ctrl.state.settings.show_buddy;
         ost.buddy.follow_pointer = ctrl.state.settings.follow_cursor;
         ost.buddy.speed = ctrl.state.settings.buddy_speed();
+        ost.buddy.task_title = PopoverSnapshot::from_state(&ctrl.state).active_title.unwrap_or_default();
         drop(ost);
         ctrl.overlay.set_visible_to_capture(ctrl.state.settings.let_model_see_freefall);
         popover::set_visible_to_capture(ctrl.state.settings.let_model_see_freefall);

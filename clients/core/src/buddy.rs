@@ -326,6 +326,9 @@ pub struct BuddyModel {
     /// Where the companion waits when it does not follow the pointer: it
     /// stays out of the user's way and only leaves this spot to act.
     pub dock: Option<Pt>,
+    /// The request being worked on, shown in the pill under the companion
+    /// in place of the bare state word; empty when there is none.
+    pub task_title: String,
 
     flight: Option<Flight>,
     flight_ripples: bool,
@@ -359,6 +362,7 @@ impl BuddyModel {
             hold_until: None,
             previewing: false,
             dock: None,
+            task_title: String::new(),
             flight: None,
             flight_ripples: true,
             trace_path: None,
