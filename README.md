@@ -1,10 +1,31 @@
-# Freefall for Windows (GPU edition)
+<h1 align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/windows-gpu-logo-dark.svg">
+    <source media="(prefers-color-scheme: light)" srcset="assets/windows-gpu-logo-light.svg">
+    <img src="assets/windows-gpu-logo-dark.svg" alt="Freefall for Windows (GPU edition)" width="520">
+  </picture>
+</h1>
 
-*An independent Windows edition, not an official Freefall release.*
+<p align="center">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue" alt="License: MIT"></a>
+  <img src="https://img.shields.io/badge/Windows-10%20%7C%2011-0078D4" alt="Windows 10 and 11">
+  <img src="https://img.shields.io/badge/client-Rust-b7410e" alt="Client written in Rust">
+  <img src="https://img.shields.io/badge/local%20models-Ollama%20on%20your%20GPU-22c7b0" alt="Local models through Ollama on your GPU">
+  <img src="https://img.shields.io/badge/status-early%20preview-orange" alt="Status: early preview">
+</p>
 
-**Say what you want; it works your Windows PC for you — and the model can run on your own GPU.**
+<p align="center"><b>Say what you want; it works your Windows PC for you — and the model can run on your own GPU.</b></p>
 
-A voice and screen computer-use agent for Windows 10/11. Hold a key, say "open Notepad and write a shopping list", and a companion on screen opens the app and types. This is a Windows edition of [Freefall](https://github.com/walidboulanouar/freefall), the open-source alternative to OpenAI Skydive.
+<p align="center">
+  <a href="#install-from-source">Install</a> ·
+  <a href="#use-it">Use it</a> ·
+  <a href="#local-or-cloud-what-to-expect">Local or cloud</a> ·
+  <a href="#safety">Safety</a> ·
+  <a href="#what-is-tested">What is tested</a> ·
+  <a href="#where-this-comes-from">Credits</a>
+</p>
+
+A voice and screen computer-use agent for Windows 10/11. Hold a key, say "open Notepad and write a shopping list", and a companion on screen opens the app and types. This is an independent Windows edition of [Freefall](https://github.com/walidboulanouar/freefall), the open-source alternative to OpenAI Skydive; it is not an official Freefall release.
 
 > **Early preview.** Tested on one Windows 11 Arm64 machine only. The x64 build compiles but has not been run on a native x64 PC. See [What is tested](#what-is-tested) for exactly what has and has not been checked.
 
