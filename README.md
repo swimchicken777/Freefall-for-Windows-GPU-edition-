@@ -29,7 +29,7 @@
 
 A voice and screen computer-use agent for Windows 10/11. Hold a key, say "open Notepad and write a shopping list", and a companion on screen opens the app and types. This is an independent Windows edition of [Freefall](https://github.com/walidboulanouar/freefall), the open-source alternative to OpenAI Skydive; it is not an official Freefall release.
 
-> **Early preview.** Tested on one Windows 11 Arm64 machine only. The x64 build compiles but has not been run on a native x64 PC. See [What is tested](#what-is-tested) for exactly what has and has not been checked.
+> **Early preview.** Developed and tested on one Windows 11 Arm64 machine. The x64 installer has been installed and started on one native x64 PC; the task tests below were all run on the Arm64 machine. See [What is tested](#what-is-tested) for exactly what has and has not been checked.
 
 <p align="center">
   <img src="assets/windows-companion-states.png" alt="The companion in its seven states: idle, listening, thinking, working, paused, error, done." width="820">
@@ -81,7 +81,7 @@ Voice needs a speech-to-text model: Settings → Voice & Shortcuts.
 
 ### Building the installer
 
-`clients\windows\packaging\build-installer.ps1` builds an x64 MSI with the app, a signed python.org Python and the brain with its hash-locked dependencies, so the PC it is installed on needs neither Rust nor Python. It needs the .NET SDK (for WiX) and runs on x64 or Arm64. The installer is **not code-signed** (Windows will warn about an unknown publisher) and has so far only been checked under x64 emulation, not on a native x64 PC.
+`clients\windows\packaging\build-installer.ps1` builds an x64 MSI with the app, a signed python.org Python and the brain with its hash-locked dependencies, so the PC it is installed on needs neither Rust nor Python. It needs the .NET SDK (for WiX) and runs on x64 or Arm64. The installer is **not code-signed** (Windows will warn about an unknown publisher) and has been installed and started on one native x64 PC (v0.1.2).
 
 **Download:** the latest installer is on the [Releases page](https://github.com/swimchicken777/Freefall-for-Windows-GPU-edition-/releases). In the installed build, typing, cloud models, cloud speech-to-text and the Windows voice work. On-device speech (Parakeet) and the Edge voice cannot be installed from its settings yet (the bundled Python has no package installer); for those, run from source. Local models need Ollama installed separately.
 
@@ -154,14 +154,14 @@ Checked on the development machine (Windows 11 on Arm64, NVIDIA GPU):
 - On-screen grounding and local speech, with the scripts in `bench/`.
 - The Windows client's unit tests (74 pass).
 - The confirmation rules, as 17 automated tests (send, delete, pay, password, quit, close ask; ordinary typing and clicking do not).
-- The x64 build compiles and passes its built-in self-test (run under emulation).
+- The x64 build compiles and passes its built-in self-test (run under emulation). The v0.1.2 installer was installed and started on one native x64 PC.
 
 Not yet checked:
 
 - Confirmations inside real mail and shopping apps.
 - Browsers, File Explorer and longer multi-step tasks, in any systematic way.
 - Installing Ollama automatically on a PC that does not have it.
-- A native x64 PC, installing from the MSI on one, and Live mode.
+- The task tests above on a native x64 PC (only installing and starting was checked there), upgrading from an older installer, and Live mode.
 
 Known problems:
 

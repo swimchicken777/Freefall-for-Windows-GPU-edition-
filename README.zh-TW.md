@@ -29,7 +29,7 @@
 
 這是給 Windows 10/11 用的語音加螢幕電腦操作代理。按住快捷鍵，說「打開記事本，寫一份購物清單」，畫面上的夥伴就會打開程式並輸入文字。本專案是 [Freefall](https://github.com/walidboulanouar/freefall)（OpenAI Skydive 的開源替代方案）的獨立 Windows 版本，不是 Freefall 官方發布的版本。
 
-> **早期預覽版。** 目前只在一台 Windows 11 Arm64 電腦上測試過。x64 版本可以編譯，但還沒有在原生 x64 電腦上執行過。確切測過和沒測過的項目見[測試範圍](#測試範圍)。
+> **早期預覽版。** 在一台 Windows 11 Arm64 電腦上開發和測試。x64 安裝檔已在一台原生 x64 電腦上安裝並啟動；下面的任務測試都是在 Arm64 那台跑的。確切測過和沒測過的項目見[測試範圍](#測試範圍)。
 
 <p align="center">
   <img src="assets/windows-companion-states.png" alt="夥伴的七種狀態：待命、聆聽、思考、執行、暫停、錯誤、完成。" width="820">
@@ -81,7 +81,7 @@ Freefall 會出現在系統匣。接著選擇模型在哪裡執行：
 
 ### 建置安裝檔
 
-`clients\windows\packaging\build-installer.ps1` 會建出 x64 的 MSI 安裝檔，內含程式、python.org 官方簽章的 Python，以及大腦程式和經雜湊鎖定的相依套件，所以安裝的電腦不需要 Rust 或 Python。建置時需要 .NET SDK（WiX 使用），可在 x64 或 Arm64 上執行。安裝檔**沒有程式碼簽章**（Windows 會警告發行者不明），目前只在 x64 模擬環境下檢查過，還沒有在原生 x64 電腦上驗證。
+`clients\windows\packaging\build-installer.ps1` 會建出 x64 的 MSI 安裝檔，內含程式、python.org 官方簽章的 Python，以及大腦程式和經雜湊鎖定的相依套件，所以安裝的電腦不需要 Rust 或 Python。建置時需要 .NET SDK（WiX 使用），可在 x64 或 Arm64 上執行。安裝檔**沒有程式碼簽章**（Windows 會警告發行者不明），已在一台原生 x64 電腦上安裝並啟動（v0.1.2）。
 
 **下載：**最新的安裝檔在 [Releases 頁面](https://github.com/swimchicken777/Freefall-for-Windows-GPU-edition-/releases)。安裝版可以使用打字、雲端模型、雲端語音辨識和 Windows 內建語音。本機語音辨識（Parakeet）和 Edge 語音目前無法從安裝版的設定頁安裝（內附的 Python 沒有套件安裝工具），需要這兩項請從原始碼執行。本機模型需要另外安裝 Ollama。
 
@@ -154,14 +154,14 @@ Freefall 會出現在系統匣。接著選擇模型在哪裡執行：
 - 畫面定位與本機語音，使用 `bench/` 裡的腳本。
 - Windows 用戶端的單元測試（74 項通過）。
 - 確認規則，共 17 項自動測試（送出、刪除、付款、密碼、結束、關閉會詢問；一般打字和點擊不會）。
-- x64 版本可以編譯，並通過內建的自我檢查（在模擬環境下執行）。
+- x64 版本可以編譯，並通過內建的自我檢查（在模擬環境下執行）。v0.1.2 安裝檔已在一台原生 x64 電腦上安裝並啟動。
 
 尚未檢查：
 
 - 在真實的郵件和購物程式中的確認行為。
 - 瀏覽器、檔案總管，以及較長的多步驟任務，都還沒有系統性地測過。
 - 在沒有 Ollama 的電腦上自動安裝 Ollama。
-- 原生 x64 電腦、在其上用 MSI 安裝，以及 Live 模式。
+- 上述任務測試在原生 x64 電腦上的結果（那台只確認了安裝和啟動）、從舊版安裝檔升級，以及 Live 模式。
 
 已知問題：
 
