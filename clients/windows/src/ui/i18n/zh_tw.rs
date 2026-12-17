@@ -65,7 +65,7 @@ pub const TABLE: &[(&str, &str)] = &[
     ("Drive", "操控"),
     ("Guide", "引導"),
     ("Shows what it would do. Nothing is clicked.", "只顯示它會怎麼做，不會點任何東西。"),
-    ("Acts in your apps while you keep working. Your pointer stays put.", "在程式裡替你操作，你可以繼續工作，游標不會被移動。"),
+    ("One app only, chosen below. For other apps, use Drive.", "只操作下方選的那個程式。跨程式請用「操控」。"),
     ("Uses your real mouse and keyboard. Move to take over.", "使用你真正的滑鼠和鍵盤。動一下滑鼠即可接手。"),
     ("Explains, points and draws. You do the clicking; it never acts.", "說明、指出位置並標示。由你來點，它不會動手。"),
     ("Not connected", "未連線"),

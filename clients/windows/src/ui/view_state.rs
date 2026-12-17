@@ -76,7 +76,7 @@ pub fn mode_title(mode: Mode) -> &'static str {
 pub fn mode_note(mode: Mode) -> &'static str {
     match mode {
         Mode::DryRun => "Shows what it would do. Nothing is clicked.",
-        Mode::Background => "Acts in your apps while you keep working. Your pointer stays put.",
+        Mode::Background => "One app only, chosen below. For other apps, use Drive.",
         Mode::Drive => "Uses your real mouse and keyboard. Move to take over.",
         Mode::Guide => "Explains, points and draws. You do the clicking; it never acts.",
     }

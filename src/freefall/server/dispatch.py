@@ -365,6 +365,12 @@ class WireSink(Executor):
 # them, so another turn is safe. A safety denial, a failed post or anything
 # unknown still stops the task, and so does every refusal in Drive mode, where
 # the real pointer and keyboard are in play.
+# The mode buttons carry these names in the app (zh_tw.rs has the Chinese ones):
+# a hint that said "Drive mode" reached a Chinese user as a name no button has.
+MODE_NAMES_HINT = (
+    "Name a mode to the user as its button reads in their language: Dry-run, Background, Drive, Guide in "
+    "English; 試跑, 背景, 操控, 引導 in Chinese."
+)
 RECOVERY_HINTS = {
     "no_target_app": 'no app is receiving input yet. Write open "App name" for the app you need, or click '
     "inside one of its windows first; system-wide shortcuts such as Spotlight do not work here.",
@@ -374,7 +380,7 @@ RECOVERY_HINTS = {
     'already shows it, or write open "https://..." with its address.',
     "off_target_app": "this session is limited to one app, so another app or a folder cannot be opened. Do the "
     "task inside the shared app, or tell the user with say to choose that app in the app list of the ask window, or "
-    "to switch to Drive mode, which works across apps.",
+    "to switch to the Drive mode, which works across apps. " + MODE_NAMES_HINT,
     # Windows Background posts a click only to the part of the app that is
     # visible: a point another window covers is refused (not in upstream).
     "off_target_window": "that point is not on a visible part of the app (another window covers it, or it is "
@@ -384,7 +390,7 @@ RECOVERY_HINTS = {
     "off_target_element": "that element is not in the app you are working in. Use the elements listed this turn.",
     "background_focus": "focusing that element would bring its app to the front, which Background mode never "
     "does. Click it by its position, or type into it with type #N; if it really needs focus, say so with say "
-    "and ask the user to switch to Drive mode.",
+    "and ask the user to switch to the Drive mode. " + MODE_NAMES_HINT,
 }
 MAX_RECOVERIES = 2  # refusals in a row before the task stops
 FOCUS_REPORT_LAG_S = 1.2  # a client.state this long after a focus move reflects it
