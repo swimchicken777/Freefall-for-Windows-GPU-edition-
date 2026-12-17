@@ -15,9 +15,16 @@ use super::dpapi_keys::data_dir;
 use super::theme::ThemeMode;
 use super::view_state::{ConnectionStatus, MenuBarActivity, ModelOffer};
 
-pub const DEFAULT_PROVIDER_SPEC: &str = "openrouter:google/gemini-3.1-flash-lite";
-pub const DEFAULT_STT_SPEC: &str = "groq:whisper-large-v3-turbo";
-pub const DEFAULT_TTS_ENGINE: &str = "edge";
+// Everything on this computer by default: the planner and the decision model
+// on the local GPU, speech-to-text on device, replies spoken by Windows SAPI.
+// Hosted models stay one choice away in Settings and onboarding.
+pub const DEFAULT_PROVIDER_SPEC: &str = "ollama:freefall-planner";
+/// The decision model: the same local model answering typed questions (is the
+/// task done, is this risky). Without one, a small local planner that never
+/// writes `done` repeats its last action until the brain stops it as stuck.
+pub const DEFAULT_DECIDER_SPEC: &str = "structured:ollama:freefall-planner";
+pub const DEFAULT_STT_SPEC: &str = "parakeet:v3";
+pub const DEFAULT_TTS_ENGINE: &str = "system";
 pub const DEFAULT_TTS_VOICE: &str = "en-US-ChristopherNeural";
 pub const DEFAULT_TTS_RATE: &str = "+0%";
 pub const DEFAULT_TTS_SERVER_URL: &str = "http://127.0.0.1:5050";
@@ -51,7 +58,7 @@ pub fn split_provider_spec(spec: &str) -> (&str, &str) {
     let s = spec.trim();
     match s.split_once(':') {
         Some((v, m)) => (v.trim(), m.trim()),
-        None if s.is_empty() => ("openrouter", "google/gemini-3.1-flash-lite"),
+        None if s.is_empty() => DEFAULT_PROVIDER_SPEC.split_once(':').unwrap_or(("ollama", "")),
         None => (s, ""),
     }
 }
@@ -346,7 +353,7 @@ impl Default for Settings {
             mode: Mode::DryRun,
             brain_url: freefall_protocol::DEFAULT_BRAIN_URL.to_string(),
             provider: DEFAULT_PROVIDER_SPEC.to_string(),
-            decider: String::new(),
+            decider: DEFAULT_DECIDER_SPEC.to_string(),
             stt: DEFAULT_STT_SPEC.to_string(),
             stt_language: String::new(),
             drive_consent: false,

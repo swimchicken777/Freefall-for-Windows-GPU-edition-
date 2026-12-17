@@ -9,12 +9,14 @@ use super::onboarding_style::{paint_choice_card, paint_status_tag};
 use super::theme::{TypeStyle, palette};
 
 pub const MODEL_CHOICES: &[(&str, &str, &str, &str)] = &[
+    // First and preselected: the planner on this PC's GPU, the same spec as
+    // `state::DEFAULT_PROVIDER_SPEC`.
+    ("ollama:freefall-planner", "ollama", "Local on this PC's GPU", "No key — your screen never leaves"),
     ("openrouter:google/gemini-3.1-flash-lite", "openrouter", "OpenRouter", "One key for Gemini, Claude, GPT"),
     ("openai:gpt-5.4", "openai", "OpenAI GPT", "Strong planning & reasoning"),
     ("anthropic:claude-sonnet-4-6", "anthropic", "Anthropic Claude", "Accurate desktop & tool use"),
     ("gemini:gemini-2.5-flash", "gemini", "Google Gemini", "Fast vision & Live mode"),
     ("deepseek:deepseek-chat", "deepseek", "DeepSeek", "Fast low-cost API models"),
-    ("ollama:qwen2.5vl", "ollama", "Local (Ollama)", "Offline on your PC — no key"),
     ("openai-compatible:gpt-4o", "openai-compatible", "Custom / Compatible", "Custom Base URL & API key"),
     ("fake:demo", "fake", "Demo (Offline)", "Try the UI with no model or key"),
 ];
@@ -61,7 +63,7 @@ pub fn paint_agent_step<A: Clone>(
         let cy = start_y + row * row_step;
 
         let sel = if selected_provider.is_empty() {
-            *vendor == "openrouter"
+            *vendor == "ollama"
         } else if *vendor == "openai-compatible" {
             sel_vendor == "openai-compatible" || sel_vendor == "lmstudio" || sel_vendor == "vllm"
         } else {

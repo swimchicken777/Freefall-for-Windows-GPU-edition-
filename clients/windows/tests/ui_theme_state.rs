@@ -31,8 +31,11 @@ fn task_book_and_settings_roundtrip() {
     assert_eq!(loaded.mode, Mode::Drive);
     assert!(loaded.drive_consent);
     assert_eq!(loaded.private_app, "notepad");
-    assert_eq!(loaded.stt, "groq:whisper-large-v3-turbo");
-    assert_eq!(loaded.tts_engine, "edge");
+    // The defaults keep everything on this computer.
+    assert_eq!(loaded.provider, "ollama:freefall-planner");
+    assert_eq!(loaded.decider, "structured:ollama:freefall-planner");
+    assert_eq!(loaded.stt, "parakeet:v3");
+    assert_eq!(loaded.tts_engine, "system");
     assert_eq!(loaded.tts_voice, "en-US-ChristopherNeural");
     assert_eq!(loaded.tts_rate, "+0%");
     assert_eq!(loaded.tts_server_url, "http://127.0.0.1:5050");

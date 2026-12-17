@@ -49,6 +49,8 @@ pub struct BridgeConfig {
     pub draw_visible: bool,
     pub auto_start_brain: bool,
     pub provider: String,
+    /// The decision model (`--decider`); empty leaves the brain's own choice.
+    pub decider: String,
     pub stt: String,
     pub stt_language: String,
     pub base_urls: BTreeMap<String, String>,
@@ -213,12 +215,13 @@ pub fn find_python_for_brain() -> Option<PathBuf> {
     None
 }
 
-type BrainFingerprint = (String, String, String, String, BTreeMap<String, String>, bool, u64);
+type BrainFingerprint = (String, String, String, String, String, BTreeMap<String, String>, bool, u64);
 
 fn brain_fingerprint(cfg: &BridgeConfig, ks: &KeyStore) -> BrainFingerprint {
     (
         cfg.brain_url.clone(),
         cfg.provider.clone(),
+        cfg.decider.clone(),
         cfg.stt.clone(),
         cfg.stt_language.clone(),
         cfg.base_urls.clone(),
@@ -250,6 +253,9 @@ fn ensure_brain_running(cfg: &BridgeConfig, inbox: &Arc<Mutex<VecDeque<BridgeToU
         .stderr(Stdio::null());
     if !cfg.provider.is_empty() {
         cmd.arg("--provider").arg(&cfg.provider);
+    }
+    if !cfg.decider.is_empty() {
+        cmd.arg("--decider").arg(&cfg.decider);
     }
     if !cfg.stt.is_empty() {
         cmd.arg("--stt").arg(&cfg.stt);

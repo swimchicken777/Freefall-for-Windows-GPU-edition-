@@ -258,6 +258,7 @@ fn make_bridge_config(st: &AppState) -> BridgeConfig {
         draw_visible: st.settings.let_model_see_freefall,
         auto_start_brain: st.settings.auto_start_brain,
         provider: st.settings.provider.clone(),
+        decider: st.settings.decider.clone(),
         stt: st.settings.stt.clone(),
         stt_language: st.settings.stt_language.clone(),
         base_urls: st.settings.base_urls.clone(),

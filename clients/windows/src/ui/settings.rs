@@ -587,7 +587,7 @@ fn paint_settings(canvas: &Canvas, w: f32, h: f32) {
                     ("gemini:gemini-2.5-flash", "Gemini"),
                     ("deepseek:deepseek-chat", "DeepSeek"),
                     ("vercel:anthropic/claude-sonnet-4", "Vercel AI"),
-                    ("ollama:qwen2.5vl", "Ollama"),
+                    ("ollama:freefall-planner", "Ollama"),
                     ("lmstudio:qwen2.5-vl-7b-instruct", "LM Studio"),
                     ("openai-compatible:gpt-4o", "Custom URL"),
                     ("fake:demo", "Demo"),
