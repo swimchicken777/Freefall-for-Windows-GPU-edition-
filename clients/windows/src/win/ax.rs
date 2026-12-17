@@ -169,7 +169,7 @@ impl WinAx {
 /// a password field reports no name). `only_pid`: the shared app, when one
 /// is shared: focus anywhere else is not reported. Focus inside this app
 /// itself (its ask field) is never reported.
-pub fn focused(only_pid: Option<u32>) -> Option<(String, String)> {
+pub fn focused(only_pid: Option<u32>) -> Option<(String, String, u32)> {
     thread_local! {
         static UIA: Option<IUIAutomation> =
             // SAFETY: COM is initialized (MTA) by win::init on this thread.
@@ -195,7 +195,7 @@ pub fn focused(only_pid: Option<u32>) -> Option<(String, String)> {
                 title = e.CurrentHelpText().map(|s| s.to_string()).unwrap_or_default();
             }
             let title: String = title.chars().filter(|c| !c.is_control()).take(120).collect();
-            Some((role.to_string(), title))
+            Some((role.to_string(), title, pid))
         }
     })
 }

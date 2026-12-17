@@ -555,6 +555,12 @@ impl ActiveSession {
             // The role only: a title is app text and stays out of logs.
             eprintln!("focus report: {:?} after {:?}", focus.as_ref().map(|f| f.0.as_str()), after_cmd);
         }
+        // The program the keys go to, as `win.<program name>` (win.notepad):
+        // the gate lets a plain Return run in a document of a known editor.
+        let program = focus.as_ref().and_then(|f| crate::win::probe::image_path(f.2)).map(|p| {
+            let file = p.rsplit(['\\', '/']).next().unwrap_or(&p).to_lowercase();
+            format!("win.{}", file.strip_suffix(".exe").unwrap_or(&file))
+        });
         let state = ClientState {
             held,
             frontmost_app: front,
@@ -564,7 +570,10 @@ impl ActiveSession {
         let Ok(mut state) = serde_json::to_value(&state) else {
             return;
         };
-        if let (Some((role, title)), Some(obj)) = (focus, state.as_object_mut()) {
+        if let (Some((role, title, _)), Some(obj)) = (focus, state.as_object_mut()) {
+            if let Some(program) = program {
+                obj.insert("frontmost_bundle".into(), json!(program));
+            }
             let mut f = json!({ "role": role, "title": title });
             if let Some(id) = after_cmd {
                 f["after_cmd"] = json!(id);

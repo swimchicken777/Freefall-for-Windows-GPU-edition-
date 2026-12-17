@@ -919,6 +919,10 @@ DOCUMENT_APPS = frozenset(
         "com.microsoft.word",
         "md.obsidian",
         "net.shinyfrog.bear",
+        # Windows clients report `win.<program name>` (client.state).
+        "win.notepad",
+        "win.wordpad",
+        "win.winword",
     }
 )
 # Code editors also hold AI chat and prompt boxes (Cursor's agent, VS Code's
@@ -1008,6 +1012,9 @@ def is_focus_key(cmd: Command) -> bool:
 
 MODIFIER_KEYS = {"cmd", "control", "option", "shift", "fn"}
 CHORD_MODIFIERS = {"cmd", "control", "option"}
+
+
+MULTILINE_REASON = "multiline text presses Return"
 
 
 def has_line_break(text: str) -> bool:
@@ -1303,6 +1310,9 @@ class SafetyGate:
         self.live = live
         self.confirmations = confirmations
         self.held: set[str] = set()
+        # Lines whose typed line breaks assess() found to land in the document
+        # of a known document app (ordered_verdict reads it once).
+        self._newline_ok: set[str] = set()
         # Typed since the last Return (TYPED_LINE_CAP); updated in finalize.
         # The server gives every gate of a session the session's record.
         self.line = TypedLine()
@@ -1417,7 +1427,7 @@ class SafetyGate:
                 return v
             if has_line_break(text):
                 # Typing this presses Return mid-text in whatever app has focus.
-                return Verdict("confirm", "multiline text presses Return")
+                return Verdict("confirm", MULTILINE_REASON)
             mods = self.held_keys(held) & CHORD_MODIFIERS
             if mods:
                 # Under a held Cmd, Control or Option each typed character is
@@ -1605,8 +1615,24 @@ class SafetyGate:
         still in front (None: unknown); only an editor app in EDITOR_APPS
         lets Return in a text area run without asking."""
         v = self.rule_check(cmd, held)
+        self._newline_ok.discard(cmd.as_written)  # decided again below, for this line
         if v is not None and v.action == "deny":
             return v
+        if (
+            v is not None
+            and v.reason == MULTILINE_REASON
+            and self.platform in ("macos", "windows")
+            and not self.held_keys(held)
+            and (els := self._elements(cmd, targets))
+            and all(isinstance(el, dict) and editor_text_area(el, app) for el in els)
+        ):
+            # The same exemption a plain Return has below: in the document of
+            # a known document app, a line break in typed text is a new line,
+            # not a send. Everything else (unknown focus, a chat box, a form,
+            # another app, a held modifier) still asks. The risk score and
+            # the floor are still checked.
+            v = None
+            self._newline_ok.add(cmd.as_written)
         if v is None and self.needs_risk_check(cmd, held):
             why = self.fast_allow(cmd, held) if allow_fast else None
             if why is not None:
@@ -1623,7 +1649,7 @@ class SafetyGate:
                 # plain Return (Shift at most) in a document or text area of
                 # an editor app the client named.
                 plain = self.keys_down(cmd, held) <= {"return", "shift"}
-                editor = app if plain and self.platform == "macos" else None
+                editor = app if plain and self.platform in ("macos", "windows") else None
                 field = next((el for el in self._elements(cmd, targets) if return_may_send(el, editor)), None)
                 if field is not None:
                     # Worded so the confirmation names it (dispatch.ask).
@@ -1661,6 +1687,16 @@ class SafetyGate:
         # nothing asks; deny rules still hold.
         if v.action == "allow":
             again = self.rule_check(cmd)
+            if (
+                again is not None
+                and again.reason == MULTILINE_REASON
+                and cmd.as_written in self._newline_ok
+                and not self.held_keys()
+            ):
+                # assess() saw it land in a known document, nothing held
+                # since. Not cleared here: the session gate runs this check
+                # twice for one line. assess() resets the mark for each line.
+                again = None
             if again is not None and again.action != "allow":
                 v = Verdict(again.action, again.reason, v.risk, v.decision_ms, v.backend)
         line = self.line_check(cmd)

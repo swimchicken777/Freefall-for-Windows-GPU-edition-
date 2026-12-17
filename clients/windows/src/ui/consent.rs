@@ -9,8 +9,8 @@ use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::{BeginPaint, EndPaint, InvalidateRect, PAINTSTRUCT};
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, GetClientRect, KillTimer, RegisterClassW,
-    SW_SHOW, SetForegroundWindow, SetTimer, ShowWindow, WM_DESTROY, WM_KEYDOWN,
-    WM_LBUTTONDOWN, WM_MOUSEMOVE, WM_PAINT, WM_TIMER, WNDCLASSW, WS_CAPTION, WS_EX_TOPMOST,
+    SW_SHOWNOACTIVATE, SetTimer, ShowWindow, WM_DESTROY, WM_KEYDOWN,
+    WM_LBUTTONDOWN, WM_MOUSEMOVE, WM_PAINT, WM_TIMER, WNDCLASSW, WS_CAPTION, WS_EX_NOACTIVATE, WS_EX_TOPMOST,
     WS_POPUP, WS_SYSMENU, WS_VISIBLE,
 };
 use windows::core::w;
@@ -105,7 +105,8 @@ fn open_modal(kind: ConsentKind, on_result: impl FnMut(bool, bool) + 'static) {
         };
         let _ = RegisterClassW(&wc);
         let style = WS_POPUP | WS_CAPTION | WS_SYSMENU | WS_VISIBLE;
-        let ex = WS_EX_TOPMOST;
+        // Never takes the keyboard: the action being confirmed must still land in the app the user was in.
+        let ex = WS_EX_TOPMOST | WS_EX_NOACTIVATE;
         let (w, h) = window_outer_size(450, 215, style, ex);
         let wa = work_area();
         let px = wa.left + ((wa.right - wa.left) - w).max(0) / 2;
@@ -127,8 +128,7 @@ fn open_modal(kind: ConsentKind, on_result: impl FnMut(bool, bool) + 'static) {
             style_window_frame(hwnd, resolve_dark(active_theme_mode()));
             apply_window_icon(hwnd);
             MODAL_HWND.with(|cell| *cell.borrow_mut() = Some(hwnd));
-            let _ = ShowWindow(hwnd, SW_SHOW);
-            let _ = SetForegroundWindow(hwnd);
+            let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
             let _ = SetTimer(Some(hwnd), 1, 200, None);
         }
     }

@@ -450,6 +450,19 @@ class SessionBrain(Brain):
         s.focus_moved_t = self._focus_moved_t
         s.focus_moved_serial = s.serial
 
+    def _fresh_bundle(self):
+        """The app named by the client's newest report, when that report was
+        read after the command before the one being dispatched had run (this
+        one has its id already and has not been sent). Anything older: None,
+        and the gate asks."""
+        s = self.executor.s
+        bundle, focus = s.state.get("frontmost_bundle"), s.state.get("ax_focus")
+        if not isinstance(bundle, str) or len(bundle) > 255 or not isinstance(focus, dict):
+            return None
+        if _cmd_serial(focus.get("after_cmd")) != s.serial - 1 or self.client_focus() is None:
+            return None
+        return bundle
+
     async def _fresh_focus(self):
         """Wait (at most 3 s) for a focus report the client read after the
         last focus-moving line ran; `client_focus` decides what counts."""

@@ -104,6 +104,31 @@ pub fn run_ui() -> i32 {
         return 1;
     }
 
+    // One Freefall at a time. A second copy had its own brain (on the same
+    // port) and its own settings in memory, and saving from it overwrote the
+    // first one's model choice. It now hands its request to the running app.
+    {
+        use windows::Win32::UI::WindowsAndMessaging::{FindWindowExW, PostMessageW};
+        let what = if args.iter().any(|a| a == "--settings-keys") {
+            1
+        } else if args.iter().any(|a| a == "--settings-voice") {
+            2
+        } else if args.iter().any(|a| a == "--settings") {
+            3
+        } else {
+            0
+        };
+        // SAFETY: a lookup of this app's own message window, and a post to it.
+        unsafe {
+            if let Ok(running) = FindWindowExW(Some(HWND_MESSAGE), None, w!("FreefallMessageHost"), w!("FreefallHost"))
+                && !running.is_invalid()
+            {
+                let _ = PostMessageW(Some(running), WM_SECOND_INSTANCE, WPARAM(what), LPARAM(0));
+                return 0;
+            }
+        }
+    }
+
     unsafe {
         let class = w!("FreefallMessageHost");
         let wc = WNDCLASSW {
@@ -952,8 +977,20 @@ pub fn copy_to_clipboard(text: &str) {
     }
 }
 
+/// Posted by a second copy of the app before it exits (wparam: what to open).
+const WM_SECOND_INSTANCE: u32 = 0x8000 + 0x3A1;
+
 extern "system" fn host_wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
     match msg {
+        WM_SECOND_INSTANCE => {
+            match wparam.0 {
+                1 => trigger_settings_tab(Some(SettingsTab::BrainKeys)),
+                2 => trigger_settings_tab(Some(SettingsTab::VoiceShortcuts)),
+                3 => trigger_settings(),
+                _ => show_popover(),
+            }
+            LRESULT(0)
+        }
         WM_BRIDGE_EVENT => {
             process_bridge_events();
             LRESULT(0)

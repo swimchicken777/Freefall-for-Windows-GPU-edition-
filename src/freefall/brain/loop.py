@@ -850,6 +850,11 @@ class Brain:
         reports from the client no longer count."""
         self._focus_moved_t = time.monotonic()
 
+    def _fresh_bundle(self) -> str | None:
+        """The app the keys of the line being dispatched go to, from the same
+        report `_fresh_focus` read; None when unknown (here)."""
+        return None
+
     async def _fresh_focus(self) -> dict | None:
         """The focused element as the client reports it after every earlier
         line of this turn has run; None when no client reports focus (here)
@@ -1403,11 +1408,18 @@ class Brain:
                 # read focus since: check this line against what it will
                 # really land in, not against "unknown".
                 assessment.cancel()
-                plan = {**plan, "targets": [now_focused]}
+                # The app is read again too: the report this focus came from
+                # is newer than the one the turn began with.
+                plan = {**plan, "targets": [now_focused], "app": self._fresh_bundle()}
                 context = f"Task: {self.task}\nRecent: {'; '.join(self.confirmed[-4:])}"
                 assessment = asyncio.ensure_future(self.gate.assess(cmd, frame, context, **plan))
-                self._log("late_focus", role=now_focused.get("role"))
-            verdict = await self._finalize(cmd, await assessment)
+                self._log("late_focus", role=now_focused.get("role"), app=plan["app"])
+            assessed = await assessment
+            if assessed.action != "allow":
+                # Why the gate asks or refuses, for the session log (the
+                # reason names rules and roles, never typed text).
+                self._log("gate", line=cmd.verb, action=assessed.action, reason=assessed.reason[:120], risk=assessed.risk)
+            verdict = await self._finalize(cmd, assessed)
         timing.extra["verdict"] = verdict.action
         if verdict.fast:
             timing.extra["risk_backend"] = verdict.backend
