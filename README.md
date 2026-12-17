@@ -14,6 +14,8 @@
   <img src="https://img.shields.io/badge/status-early%20preview-orange" alt="Status: early preview">
 </p>
 
+<p align="center"><b>English</b> · <a href="README.zh-TW.md">繁體中文</a></p>
+
 <p align="center"><b>Say what you want; it works your Windows PC for you — and the model can run on your own GPU.</b></p>
 
 <p align="center">
