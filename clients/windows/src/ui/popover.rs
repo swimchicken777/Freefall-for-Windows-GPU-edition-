@@ -381,6 +381,30 @@ fn compute_height(s: &PopoverSnapshot) -> i32 {
     h.min(max_h)
 }
 
+/// A microphone drawn as lines, as in the macOS app (an emoji glyph looks
+/// different on every Windows build and never matches the rest).
+fn paint_mic(canvas: &Canvas, cx: f32, cy: f32, c: Rgba) {
+    canvas.fill_round_rect(cx - 2.6, cy - 7.0, 5.2, 9.4, 2.6, c);
+    let (r, oy, steps) = (4.8f32, cy - 1.2, 10);
+    for i in 0..steps {
+        let a0 = std::f32::consts::PI * (i as f32 / steps as f32);
+        let a1 = std::f32::consts::PI * ((i + 1) as f32 / steps as f32);
+        canvas.draw_line([cx + r * a0.cos(), oy + r * a0.sin()], [cx + r * a1.cos(), oy + r * a1.sin()], c, 1.4, false);
+    }
+    canvas.draw_line([cx, oy + r], [cx, cy + 6.6], c, 1.4, false);
+    canvas.draw_line([cx - 2.8, cy + 6.6], [cx + 2.8, cy + 6.6], c, 1.4, false);
+}
+
+/// A gear drawn as lines, for the same reason.
+fn paint_gear(canvas: &Canvas, cx: f32, cy: f32, c: Rgba) {
+    canvas.stroke_circle(cx, cy, 4.6, c, 1.4);
+    canvas.stroke_circle(cx, cy, 1.7, c, 1.2);
+    for i in 0..8 {
+        let a = std::f32::consts::PI * 2.0 * (i as f32 / 8.0);
+        canvas.draw_line([cx + 5.4 * a.cos(), cy + 5.4 * a.sin()], [cx + 7.0 * a.cos(), cy + 7.0 * a.sin()], c, 2.0, false);
+    }
+}
+
 fn paint_popover(canvas: &Canvas, w: f32, h: f32) {
     POP.with(|c| {
         let mut b = c.borrow_mut();
@@ -412,7 +436,7 @@ fn paint_popover(canvas: &Canvas, w: f32, h: f32) {
         if hovered == Some(PopoverAction::OpenSettings) {
             canvas.fill_circle(gear_x + 11.0, y + 11.0, 11.0, palette::INK.resolve(dark).with_alpha(0.08));
         }
-        canvas.draw_text_custom("⚙", gear_x, y, 22.0, 22.0, 14.0, 400, false, palette::INK2.resolve(dark), AlignH::Center, AlignV::Center, false);
+        paint_gear(canvas, gear_x + 11.0, y + 11.0, palette::INK2.resolve(dark));
         ui.hits.push(gear_x, y, 22.0, 22.0, PopoverAction::OpenSettings);
         y += 34.0;
 
@@ -444,10 +468,10 @@ fn paint_popover(canvas: &Canvas, w: f32, h: f32) {
         let my = y + 6.0;
         if s.listening {
             canvas.fill_circle(mx + 14.0, my + 14.0, 14.0, palette::CANOPY.resolve(dark));
-            canvas.draw_text_custom("🎙", mx, my, 28.0, 28.0, 12.0, 600, false, Rgba::WHITE, AlignH::Center, AlignV::Center, false);
+            paint_mic(canvas, mx + 14.0, my + 14.0, Rgba::WHITE);
         } else {
             canvas.stroke_circle(mx + 14.0, my + 14.0, 13.5, palette::CANOPY.resolve(dark), 1.2);
-            canvas.draw_text_custom("🎙", mx, my, 28.0, 28.0, 12.0, 600, false, palette::CANOPY.resolve(dark), AlignH::Center, AlignV::Center, false);
+            paint_mic(canvas, mx + 14.0, my + 14.0, palette::CANOPY.resolve(dark));
         }
         ui.hits.push(mx, my, 28.0, 28.0, PopoverAction::ToggleMic);
         y += 46.0;
