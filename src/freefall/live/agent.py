@@ -32,6 +32,19 @@ from ..types import Frame, ToolSpec
 from .base import LiveBackend, LiveEvent, Usage
 from .resolve import Found, Resolver
 
+# Windows: from real Live sessions. It single-clicked a desktop icon (nothing
+# opens), and "address bar" and "new tab button" were not found on screen five
+# times in one request while the keyboard way worked every time.
+_WIN_LIVE = (
+    """On Windows, act lines also take:
+    open "Microsoft Edge"    open "https://mail.google.com"    open "Downloads"
+open starts or brings up an app, folder or link in one step: use it instead of clicking an icon. A desktop icon needs double, never click. In a browser use the keyboard, not the bar: press ctrl+l then type the address or the search words and press enter; press ctrl+t for a new tab. To open a website, open "https://..." is the shortest way.
+
+"""
+    if sys.platform == "win32"
+    else ""
+)
+
 LIVE_PROMPT = f"""You are Freefall, a voice and screen assistant on the user's {"Windows PC" if sys.platform == "win32" else "Mac"}. You hear the user live and see their screen as a video (about one frame per second; the newest frame is the current screen).
 
 Act with tools as soon as the request is clear, even mid-sentence; harmless steps need no permission. Keep spoken replies to a few words and never read out coordinates.
@@ -53,7 +66,7 @@ Tools:
 
 If a tool fails, fix it or tell the user in a few words. If the user corrects you, follow the correction. Spelled letters ("J E V") mean that exact word.
 
-Reply, and write say and draw text, in the language the user is speaking, in the script they use (a user speaking Mandarin in Taiwan reads Traditional Chinese). Do not switch to English because the screen is in English.
+{_WIN_LIVE}Reply, and write say and draw text, in the language the user is speaking, in the script they use (a user speaking Mandarin in Taiwan reads Traditional Chinese). Do not switch to English because the screen is in English.
 
 An email address, account name, phone number, link or code must reach the field exactly as it is on screen. Where it can be selected, copy it (double or drag to select it, press {"ctrl" if sys.platform == "win32" else "cmd"}+c) and paste it with press {"ctrl" if sys.platform == "win32" else "cmd"}+v instead of typing it from sight: letter o and digit 0, letter l and digit 1 look alike. If you must type it, use check afterwards to compare the field with the source, and tell the user to confirm it before anything is sent."""
 
