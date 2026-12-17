@@ -251,6 +251,14 @@ fn ensure_brain_running(cfg: &BridgeConfig, inbox: &Arc<Mutex<VecDeque<BridgeToU
         .stdin(Stdio::piped())
         .stdout(Stdio::null())
         .stderr(Stdio::null());
+    // FREEFALL_BRAIN_LOG=<file>: keep what the brain prints (its turns and
+    // the safety gate's reasons) for diagnosis. Off unless set.
+    if let Some(path) = std::env::var_os("FREEFALL_BRAIN_LOG")
+        && let Ok(file) = std::fs::File::create(&path)
+        && let Ok(copy) = file.try_clone()
+    {
+        cmd.stdout(Stdio::from(file)).stderr(Stdio::from(copy));
+    }
     if !cfg.provider.is_empty() {
         cmd.arg("--provider").arg(&cfg.provider);
     }
@@ -324,6 +332,9 @@ struct ActiveSession {
     table_serial: u32,
     stopped: bool,
     busy: bool,
+    /// The last command this client ran: a focus report names it, so the
+    /// brain can tell a report read before a focus-moving line from one after.
+    last_cmd: Option<String>,
     live_on: bool,
     last_capture: Instant,
     last_state: Instant,
@@ -385,6 +396,7 @@ impl ActiveSession {
             table_serial: 0,
             stopped: false,
             busy: false,
+            last_cmd: None,
             live_on: false,
             last_capture: Instant::now() - Duration::from_secs(5),
             last_state: Instant::now() - Duration::from_secs(5),
@@ -409,6 +421,8 @@ impl ActiveSession {
         if target_app.is_none() {
             caps.retain(|c| c != "ax.elements");
         }
+        // This client runs `open "Name"` itself (win::launch).
+        caps.push("open".to_string());
         if !self.cfg.drawing_on {
             caps.retain(|c| c != "draw" && c != "draw.visible");
         } else if !self.cfg.draw_visible {
@@ -525,15 +539,39 @@ impl ActiveSession {
             }
             CaptureScope::FullScreen { .. } => None,
         };
-        let _ = self.send_json(
-            ev::CLIENT_STATE,
-            &ClientState {
-                held,
-                frontmost_app: front,
-                pointer: Point { x: ptr[0], y: ptr[1] },
-                drive_consent: Some(self.cfg.drive_consent),
-            },
-        );
+        // What Space or Return would press, and what typed text goes into:
+        // the element with keyboard focus (its role and name, never its
+        // value). Without this report the safety gate cannot tell a document
+        // from a Send button, so it asked before every Return and before any
+        // typed text with a space in it. The command id is read first: a
+        // report read before a later focus-moving line is stale.
+        let after_cmd = self.last_cmd.clone();
+        let only_pid = match &self.scope {
+            CaptureScope::Private { binding, .. } => Some(binding.pid),
+            CaptureScope::FullScreen { .. } => None,
+        };
+        let focus = crate::win::ax::focused(only_pid);
+        if std::env::var_os("FREEFALL_UI_DEBUG").is_some() {
+            // The role only: a title is app text and stays out of logs.
+            eprintln!("focus report: {:?} after {:?}", focus.as_ref().map(|f| f.0.as_str()), after_cmd);
+        }
+        let state = ClientState {
+            held,
+            frontmost_app: front,
+            pointer: Point { x: ptr[0], y: ptr[1] },
+            drive_consent: Some(self.cfg.drive_consent),
+        };
+        let Ok(mut state) = serde_json::to_value(&state) else {
+            return;
+        };
+        if let (Some((role, title)), Some(obj)) = (focus, state.as_object_mut()) {
+            let mut f = json!({ "role": role, "title": title });
+            if let Some(id) = after_cmd {
+                f["after_cmd"] = json!(id);
+            }
+            obj.insert("ax_focus".into(), f);
+        }
+        let _ = self.send_json(ev::CLIENT_STATE, &state);
     }
 
     fn poll_monitor(&mut self, inbox: &Arc<Mutex<VecDeque<BridgeToUi>>>, hwnd_raw: isize) {
@@ -760,6 +798,38 @@ impl ActiveSession {
                 at,
                 error: Some(e),
                 observed: None,
+            };
+        }
+
+        // `open "Name"`: this client starts the app itself, as the Mac app
+        // does. A session sharing one app opens only that app.
+        if let Line::Open { target: ref what } = line {
+            let app = |s: &str| s.trim().to_lowercase().trim_end_matches(".exe").to_string();
+            let outcome = if let CaptureScope::Private { name, .. } = &self.scope
+                && app(what) != app(name)
+            {
+                Err("off_target_app".to_string())
+            } else if self.cfg.mode == Mode::DryRun {
+                Ok(json!({ "via": "dry-run", "planned": ["open"] }))
+            } else {
+                crate::win::launch::open(what)
+            };
+            let at = self.now();
+            return match outcome {
+                Ok(observed) => CommandResult {
+                    cmd_id: c.cmd_id.clone(),
+                    ok: true,
+                    at,
+                    error: None,
+                    observed: Some(observed),
+                },
+                Err(error) => CommandResult {
+                    cmd_id: c.cmd_id.clone(),
+                    ok: false,
+                    at,
+                    error: Some(error),
+                    observed: None,
+                },
             };
         }
 
@@ -1031,6 +1101,7 @@ fn worker_loop(rx: Receiver<UiToBridge>, inbox: Arc<Mutex<VecDeque<BridgeToUi>>>
                             BrainEvent::Error(e) => push_ui(&inbox, hwnd_raw, BridgeToUi::Error(e.message)),
                             BrainEvent::TaskUpdated(t) => push_ui(&inbox, hwnd_raw, BridgeToUi::TaskUpdated(t)),
                             BrainEvent::ConfirmRequest(r) => {
+                                eprintln!("confirmation asked: {}", r.summary);
                                 push_ui(&inbox, hwnd_raw, BridgeToUi::ConfirmRequest {
                                     confirm_id: r.confirm_id,
                                     cmd_id: r.cmd_id,
@@ -1056,6 +1127,7 @@ fn worker_loop(rx: Receiver<UiToBridge>, inbox: Arc<Mutex<VecDeque<BridgeToUi>>>
                                 let mut results = Vec::with_capacity(batch.cmds.len());
                                 for cmd in batch.cmds {
                                     let r = s.run_command(&cmd, &inbox, hwnd_raw);
+                                    s.last_cmd = Some(cmd.cmd_id.clone());
                                     let via = r.observed.as_ref().and_then(|o| o["via"].as_str()).unwrap_or("").to_string();
                                     push_ui(&inbox, hwnd_raw, BridgeToUi::CommandDone {
                                         cmd_id: cmd.cmd_id.clone(),

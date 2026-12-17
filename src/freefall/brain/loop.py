@@ -198,6 +198,9 @@ class BrainConfig:
     draw_visible: bool = False
     # The Freefall app client runs the lines: it can `open "Name"` (prompt.py).
     app_client: bool = False
+    # The client itself opens apps, folders and links for `open "Name"`
+    # (capability `open`). The Mac app always does; a Windows client says so.
+    client_opens: bool = False
     # Background mode: input goes to one app's pid, so global shortcuts
     # (Spotlight, Start, the app switcher) never reach the system. They are
     # refused here with feedback, and the rest of that turn is skipped: its
@@ -430,6 +433,10 @@ class Brain:
         self._pointer_at: tuple[int, int] | None = None
         self._focus: dict | None = None  # planned keyboard focus, None = unknown
         self._client_stale = False  # a line planned this turn moves focus: the client's report is old
+        # Lines planned with focus unknown only because an earlier line of the
+        # same turn moves it (open "Notepad" then type "a b"): their focus is
+        # read again from the client once that line has run (`_fresh_focus`).
+        self._late_focus: set[int] = set()
         self._planned_held: set[str] = set()  # keys held once the planned lines have run
         # Bundle id of the app in front when the turn began, until a planned
         # line may bring another forward (`_plan`); None = unknown.
@@ -685,7 +692,9 @@ class Brain:
                     self._finish_timing(timing)
                     return
                 self.confirmed.append(f"{cmd.as_written} (refused: background mode)")
-                can_open = self.cfg.app_client and resolve_platform(self.cfg.platform) == "macos"
+                can_open = self.cfg.app_client and (
+                    resolve_platform(self.cfg.platform) == "macos" or self.cfg.client_opens
+                )
                 how = (
                     'To launch or switch to an app write open "App Name".'
                     if can_open
@@ -837,6 +846,12 @@ class Brain:
         reports from the client no longer count."""
         self._focus_moved_t = time.monotonic()
 
+    async def _fresh_focus(self) -> dict | None:
+        """The focused element as the client reports it after every earlier
+        line of this turn has run; None when no client reports focus (here)
+        or no report that new arrives in time. The gate then asks as before."""
+        return None
+
     def _focused(self) -> list[dict]:
         """What Space or Return would press: the brain's planned focus and,
         unless a line planned since may have moved focus, the client's report
@@ -887,6 +902,9 @@ class Brain:
         elif focus_key or (v == "type" and any(c in a["text"] for c in " \n\r")):
             out += self._focused()
         targets = [e for e in out if e]
+        if not targets and self._client_stale and (focus_key or v == "type") and out == []:
+            if focus_key or any(c in a["text"] for c in " \n\r"):
+                self._late_focus.add(id(cmd))
         # Planned state after this line.
         if v in ("move", "click", "double", "scroll") and "x" in a:
             self._pointer_at = (a["x"], a["y"])
@@ -1309,6 +1327,8 @@ class Brain:
         self._showed = True
         if cmd.verb == "inspect":
             self._inspected = True
+        late_focus = id(cmd) in self._late_focus
+        self._late_focus.discard(id(cmd))
         cmd = self._snap(cmd)
         if cmd.verb == "point":
             if assessment is not None:
@@ -1354,6 +1374,15 @@ class Brain:
                 f"{cmd.as_written} refused: move the pointer to the start point first (move X Y), then hold mouse."
             )
         else:
+            if late_focus and plan is not None and not plan["targets"] and (now_focused := await self._fresh_focus()):
+                # The earlier lines of this turn have run and the client has
+                # read focus since: check this line against what it will
+                # really land in, not against "unknown".
+                assessment.cancel()
+                plan = {**plan, "targets": [now_focused]}
+                context = f"Task: {self.task}\nRecent: {'; '.join(self.confirmed[-4:])}"
+                assessment = asyncio.ensure_future(self.gate.assess(cmd, frame, context, **plan))
+                self._log("late_focus", role=now_focused.get("role"))
             verdict = await self._finalize(cmd, await assessment)
         timing.extra["verdict"] = verdict.action
         if verdict.fast:
@@ -1743,6 +1772,7 @@ class Brain:
             platform=self.cfg.platform,
             language=self.cfg.language,
             app_client=self.cfg.app_client,
+            client_opens=self.cfg.client_opens,
             draw=self.cfg.draw,
             draw_visible=self.cfg.draw_visible,
         )

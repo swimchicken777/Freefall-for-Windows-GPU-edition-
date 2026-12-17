@@ -165,6 +165,41 @@ impl WinAx {
     }
 }
 
+/// The element with keyboard focus: its role and its name (never its value;
+/// a password field reports no name). `only_pid`: the shared app, when one
+/// is shared: focus anywhere else is not reported. Focus inside this app
+/// itself (its ask field) is never reported.
+pub fn focused(only_pid: Option<u32>) -> Option<(String, String)> {
+    thread_local! {
+        static UIA: Option<IUIAutomation> =
+            // SAFETY: COM is initialized (MTA) by win::init on this thread.
+            unsafe { CoCreateInstance(&CUIAutomation, None, CLSCTX_INPROC_SERVER).ok() };
+    }
+    UIA.with(|uia| {
+        let uia = uia.as_ref()?;
+        // SAFETY: live property reads on the focused element.
+        unsafe {
+            let e = uia.GetFocusedElement().ok()?;
+            let pid = e.CurrentProcessId().ok()? as u32;
+            if pid == std::process::id() || only_pid.is_some_and(|p| p != pid) {
+                return None;
+            }
+            let role = uia::role(e.CurrentControlType().ok()?.0);
+            let secret = e.CurrentIsPassword().map(|b| b.as_bool()).unwrap_or(true);
+            let mut title = if secret {
+                String::new()
+            } else {
+                e.CurrentName().map(|s| s.to_string()).unwrap_or_default()
+            };
+            if title.is_empty() && !secret {
+                title = e.CurrentHelpText().map(|s| s.to_string()).unwrap_or_default();
+            }
+            let title: String = title.chars().filter(|c| !c.is_control()).take(120).collect();
+            Some((role.to_string(), title))
+        }
+    })
+}
+
 fn map_rects(e: &mut UiaElement, region: [f64; 4], frame: [u32; 2]) {
     let r = e.rect;
     e.rect = uia::frame_rect([r[0] as f64, r[1] as f64, r[2] as f64, r[3] as f64], region, frame);

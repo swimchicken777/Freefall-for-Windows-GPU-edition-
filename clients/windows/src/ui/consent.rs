@@ -75,13 +75,13 @@ pub fn show_confirm_modal(
 }
 
 pub fn close_modal() {
-    MODAL_HWND.with(|h| {
-        if let Some(hwnd) = h.borrow_mut().take() {
-            unsafe {
-                let _ = DestroyWindow(hwnd);
-            }
+    // As in finish_modal: WM_DESTROY borrows MODAL_HWND, so release it first.
+    let hwnd = MODAL_HWND.with(|h| h.borrow_mut().take());
+    if let Some(hwnd) = hwnd {
+        unsafe {
+            let _ = DestroyWindow(hwnd);
         }
-    });
+    }
     MODAL.with(|m| *m.borrow_mut() = None);
 }
 
@@ -263,13 +263,16 @@ fn finish_modal(approved: bool, stop_all: bool) {
     }
 
     let mut cb = MODAL.with(|cell| cell.borrow_mut().take());
-    MODAL_HWND.with(|h| {
-        if let Some(hwnd) = h.borrow_mut().take() {
-            unsafe {
-                let _ = DestroyWindow(hwnd);
-            }
+    // DestroyWindow delivers WM_DESTROY before it returns, and that handler
+    // borrows MODAL_HWND: take the handle out and release the borrow first.
+    // (Held across the call, this aborted the app whenever a confirmation
+    // closed: approve, deny or timeout.)
+    let hwnd = MODAL_HWND.with(|h| h.borrow_mut().take());
+    if let Some(hwnd) = hwnd {
+        unsafe {
+            let _ = DestroyWindow(hwnd);
         }
-    });
+    }
     if let Some(ref mut data) = cb {
         (data.on_result)(approved, stop_all);
     }

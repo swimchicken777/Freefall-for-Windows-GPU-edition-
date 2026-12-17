@@ -314,7 +314,8 @@ fn sync_ui() {
 fn stop_active_run() {
     tts_win::stop();
     APP.with(|c| {
-        if let Some(ref mut ctrl) = *c.borrow_mut() {
+        // Shared borrow: clearing the drawings calls back into APP.
+        if let Some(ref ctrl) = *c.borrow() {
             ctrl.bridge.send(UiToBridge::Stop { scope: NackScope::Escape });
             let mut ost = ctrl.overlay.state.borrow_mut();
             let now = ost.now_s();
@@ -968,16 +969,10 @@ extern "system" fn host_wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LP
             if ev == WM_LBUTTONUP {
                 toggle_popover();
             } else if ev == WM_RBUTTONUP {
-                let (busy, act) = APP.with(|c| {
-                    let b = c.borrow();
-                    if let Some(ref ctrl) = *b {
-                        let busy = ctrl.state.label.busy();
-                        (busy, ctrl.tray.show_menu(busy))
-                    } else {
-                        (false, None)
-                    }
-                });
-                let _ = busy;
+                // Read what the menu needs, release APP, then show it: brain
+                // events and hotkeys arrive while the menu is open.
+                let owner = APP.with(|c| c.borrow().as_ref().map(|ctrl| (ctrl.state.label.busy(), ctrl.tray.hwnd())));
+                let act = owner.and_then(|(busy, hwnd)| tray::show_menu_for(hwnd, busy));
                 if let Some(a) = act {
                     match a {
                         TrayAction::TogglePopover => toggle_popover(),

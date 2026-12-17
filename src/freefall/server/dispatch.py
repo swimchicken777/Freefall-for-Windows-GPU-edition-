@@ -1,5 +1,6 @@
 """Per-run bridge from the streaming planner to an acknowledging client."""
 
+import asyncio
 import base64
 import math
 import uuid
@@ -448,6 +449,17 @@ class SessionBrain(Brain):
         s = self.executor.s
         s.focus_moved_t = self._focus_moved_t
         s.focus_moved_serial = s.serial
+
+    async def _fresh_focus(self):
+        """Wait (at most 3 s) for a focus report the client read after the
+        last focus-moving line ran; `client_focus` decides what counts."""
+        for _ in range(30):
+            if (f := self.client_focus()) is not None:
+                return f
+            if self._stopping():
+                return None
+            await asyncio.sleep(0.1)
+        return None
 
     def client_focus(self):
         """The focused element of the target app (the frontmost app without

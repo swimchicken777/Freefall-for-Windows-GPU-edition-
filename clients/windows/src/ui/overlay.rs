@@ -766,20 +766,23 @@ fn handle_click(right: bool) {
             }
         }
 
-        let st = rc.borrow();
-        if do_stop && let Some(ref cb) = st.callbacks.on_stop {
+        // The callbacks reach back into this state (Stop sets the companion
+        // to paused): take them out and call them with it released.
+        let cbs = std::mem::take(&mut rc.borrow_mut().callbacks);
+        if do_stop && let Some(ref cb) = cbs.on_stop {
             cb();
         }
         if let Some((cid, ok)) = confirm_reply
-            && let Some(ref cb) = st.callbacks.on_confirm
+            && let Some(ref cb) = cbs.on_confirm
         {
             cb(cid, ok);
         }
         if let Some(txt) = copy_text
-            && let Some(ref cb) = st.callbacks.on_copy_text
+            && let Some(ref cb) = cbs.on_copy_text
         {
             cb(txt);
         }
+        rc.borrow_mut().callbacks = cbs;
     });
 }
 

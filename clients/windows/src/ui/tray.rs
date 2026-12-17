@@ -83,7 +83,18 @@ impl TrayIcon {
         }
     }
 
+    pub fn hwnd(&self) -> HWND {
+        self.hwnd
+    }
+
     pub fn show_menu(&self, busy: bool) -> Option<TrayAction> {
+        show_menu_for(self.hwnd, busy)
+    }
+}
+
+/// The tray menu runs a modal message loop: call it with no state borrowed.
+pub fn show_menu_for(owner: HWND, busy: bool) -> Option<TrayAction> {
+    {
         unsafe {
             let menu = CreatePopupMenu().ok()?;
             let _ = AppendMenuW(menu, MF_STRING, TrayAction::TogglePopover as usize, w!("Open Freefall"));
@@ -101,9 +112,9 @@ impl TrayIcon {
 
             let mut pt = POINT::default();
             let _ = GetCursorPos(&mut pt);
-            let _ = SetForegroundWindow(self.hwnd);
-            let cmd = TrackPopupMenu(menu, TPM_BOTTOMALIGN | TPM_LEFTALIGN | TPM_RETURNCMD, pt.x, pt.y, None, self.hwnd, None);
-            let _ = PostMessageW(Some(self.hwnd), WM_NULL, WPARAM(0), LPARAM(0));
+            let _ = SetForegroundWindow(owner);
+            let cmd = TrackPopupMenu(menu, TPM_BOTTOMALIGN | TPM_LEFTALIGN | TPM_RETURNCMD, pt.x, pt.y, None, owner, None);
+            let _ = PostMessageW(Some(owner), WM_NULL, WPARAM(0), LPARAM(0));
             let _ = DestroyMenu(menu);
             match cmd.0 as usize {
                 x if x == TrayAction::TogglePopover as usize => Some(TrayAction::TogglePopover),
