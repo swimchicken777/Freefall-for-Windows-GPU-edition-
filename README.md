@@ -14,7 +14,7 @@ A voice and screen computer-use agent for Windows 10/11. Hold a key, say "open N
 
 | | |
 |---|---|
-| **Runs on your GPU, one click** | Settings → Models → **Install** sets up [Ollama](https://ollama.com) if it is missing, downloads open vision models (Qwen3-VL), and switches Freefall to them. Two set-ups: **Fast** (8B) and **Accurate** (a 32B planner with the 8B model deciding, both on the GPU at once). Screens then never leave your PC. |
+| **Runs on your GPU, one click** | Settings → Models → **Install** sets up [Ollama](https://ollama.com) if it is missing, downloads open vision models (Qwen3-VL), and switches Freefall to them. Two set-ups: **Fast** (8B) and **Accurate** (32B). Screens then never leave your PC. **Experimental:** these models do not yet finish multi-step tasks reliably, see "Local or cloud" below. |
 | **Or any cloud model** | OpenRouter, OpenAI, Anthropic, Gemini, DeepSeek and others. Keys are encrypted on the PC (Windows DPAPI) and handed only to the local brain. |
 | **Opens and switches apps natively** | `open "Notepad"` starts an app, switches to it if it is already running, or opens a document by file name. No hunting through the Start menu with screenshots. |
 | **Asks only when it matters** | A confirmation appears before sending, deleting, paying, entering a password, or quitting and closing. Ordinary typing and clicking run without interruption. |
@@ -48,7 +48,7 @@ cd ..
 
 Freefall appears in the system tray. Then choose where the model runs:
 
-- **On your GPU:** Settings → Models → **Install Fast (8B)** (6 GB) or **Install Accurate (32B)** (26 GB).
+- **On your GPU:** Settings → Models → **Install Fast (8B)** (6 GB) or **Install Accurate (32B)** (20 GB). Experimental.
 - **In the cloud:** Settings → Models → pick a provider, paste its key, **Save key**.
 
 Voice needs a speech-to-text model: Settings → Voice & Shortcuts.
@@ -74,18 +74,30 @@ Two local set-ups, both open models on your GPU:
 
 | Set-up | Models | GPU memory | Download |
 |---|---|---|---|
-| **Fast** | Qwen3-VL 8B plans and decides | about 7 GB | 6 GB |
-| **Accurate** | Qwen3-VL 32B plans, the 8B model decides, both loaded at once | about 33 GB | 26 GB |
+| **Fast** | Qwen3-VL 8B | about 7 GB | 6 GB |
+| **Accurate** | Qwen3-VL 32B | about 26 GB | 20 GB |
 
 Measured on the development machine (NVIDIA GPU with 64 GB, Windows 11):
 
-| | Fast (8B) | Accurate (32B + 8B) | Cloud (Claude Haiku 5.5 + GPT decision model) |
+| | Fast (8B) | Accurate (32B) | Cloud (Claude Haiku 5.5 + GPT decision model) |
 |---|---|---|---|
-| One screenshot question, model already loaded | about 1 s, 54 tokens/s | about 3 s, 14 tokens/s | — |
-| "Open Calculator", from request to done (planning only) | 2.4 s | 2.4 s | about 6 s |
-| "Open Notepad and replace everything with a sentence", really carried out | not yet re-measured | not yet measured | 5–8 s |
+| Time to the first word of each step | about 1 s | 2.5–6 s | about 1 s |
+| "Open Notepad and replace everything with a sentence", really carried out | **did not finish**: repeats its steps until the turn limit | **did not finish**: opens the app again every turn | done in 4–11 s (5 of 5 runs) |
+| "Open Calculator and work out A times B", really carried out | reached the answer once, repeating steps on the way | did not finish | done in 2–13 s (3 runs; one of them typed onto a leftover digit and reported a wrong result as done) |
 
-A local model answers a simple request faster than the cloud, costs nothing per task, and keeps every screenshot on the PC. The cloud model is the one that has been run end to end on multi-step tasks so far. You can switch at any time.
+**The local set-ups are experimental.** They install and run entirely on the GPU and cost nothing per task, but in our tests neither model finishes a multi-step task reliably: they repeat steps and do not notice that the task is complete. The cloud set-up is the one to use for real work today. You can switch at any time.
+
+### What the GPU is already good at
+
+Planning a whole task is where the local models fail. Finding things on the screen is where they are strong, and that is the direction this project is taking the GPU: **the cloud model thinks, the GPU sees and hears.**
+
+| Measured on the same machine | Result |
+|---|---|
+| **Finding a key on screen** (20 Calculator keys, checked against the rectangles Windows reports; `bench/grounding_calculator.py`) | Qwen3-VL 32B: 20 of 20 in the window alone and 20 of 20 in a full 1280x720 screenshot, 0.87 s each. Qwen3-VL 8B: 19 of 20 in the window alone, 13 of 20 in the full screenshot, 0.21 s each. |
+| **Speech to text on the PC** (Parakeet v3, a 3.8 s sentence; `bench/local_speech.py`) | 0.1 s once loaded, every word right. Runs on the CPU today: your voice never leaves the PC. |
+
+For comparison, the cloud planner clicking the same Calculator keys from a screenshot finished 1 of 3 tasks; that is why Freefall now tells the model to type instead of clicking small keys. Using the GPU model to place the clicks the cloud model asks for is the next step and is **not built yet**.
+
 ## What leaves your computer
 
 - **Local model:** nothing. Screenshots, the element list and your request stay on the PC.

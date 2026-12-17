@@ -1875,7 +1875,14 @@ class Brain:
                     continue
                 if isinstance(p, Rejected):
                     self.print(f"rejected: {p.raw!r} ({p.reason})")
-                    self.feedback.append(f"rejected {p.raw!r}: {p.reason}")
+                    note = f"rejected {p.raw!r}: {p.reason}"
+                    key = p.raw.strip()[6:].strip() if p.raw.strip().lower().startswith("press ") else ""
+                    if p.reason.startswith("unknown key") and len(key) == 1 and not key.isalnum() and key not in "\"\\":
+                        # A character is typed, not pressed. Without this the
+                        # model dropped the key and carried on: 12 * 8 became
+                        # "128" in Calculator, reported as done.
+                        note += f". That key was NOT pressed. To enter the character write type \"{key}\""
+                    self.feedback.append(note)
                     self._log("rejected", raw=p.raw, reason=p.reason)
                     continue
                 n_cmds += 1

@@ -13,10 +13,9 @@ use std::process::{Command, Stdio};
 /// The two local set-ups. Both use open Qwen3-VL models through Ollama.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Tier {
-    /// The 8B model plans and decides: the quickest answers.
+    /// The 8B model plans: the quickest answers.
     Fast,
-    /// The 32B model plans and the 8B model decides, both on the GPU at once:
-    /// better at long tasks, a few seconds slower per step.
+    /// The 32B model plans: better at long tasks, slower per step.
     Accurate,
 }
 
@@ -45,10 +44,12 @@ impl Tier {
         format!("ollama:{}", self.name())
     }
 
-    /// The decision model that goes with it: always the small one, which
-    /// answers in a fraction of a second.
+    /// What decides alongside it: Freefall's own offline rules ("local"),
+    /// which answer at once. A small local model was tried in this role and
+    /// answered "the screen changed, plan again" on every turn, so a task
+    /// never got past its first step.
     pub fn decider(self) -> String {
-        format!("structured:ollama:{}", Tier::Fast.name())
+        LOCAL_DECIDER.to_string()
     }
 
     pub fn label(self) -> &'static str {
@@ -61,26 +62,26 @@ impl Tier {
     pub fn size(self) -> &'static str {
         match self {
             Tier::Fast => "6 GB",
-            Tier::Accurate => "26 GB",
+            Tier::Accurate => "20 GB",
         }
     }
 }
+
+/// The offline rule-based decision maker that ships with the brain.
+pub const LOCAL_DECIDER: &str = "local";
 
 /// A short description for the card.
 pub const BLURB: &str = "Open Qwen3-VL models on this PC's GPU through Ollama. Nothing leaves this PC.";
 
 const NO_WINDOW: u32 = 0x0800_0000;
 
-/// The decision model that goes with a planner: a local planner decides
-/// locally too; a cloud planner uses the upstream default when its key is
-/// there, and otherwise answers its own decisions.
+/// The decision model that goes with a planner: a cloud planner uses the
+/// upstream default when its key is there; everything else (a local planner,
+/// or no key) uses the brain's offline rules, the fallback upstream names.
 pub fn decider_for(provider_spec: &str, has_openai_key: bool) -> String {
     let vendor = provider_spec.split(':').next().unwrap_or("");
-    if provider_spec == Tier::Accurate.provider() {
-        return Tier::Accurate.decider();
-    }
     if matches!(vendor, "ollama" | "lmstudio" | "fake") || !has_openai_key {
-        format!("structured:{provider_spec}")
+        LOCAL_DECIDER.to_string()
     } else {
         "openai:gpt-6-luna".to_string()
     }
@@ -119,8 +120,7 @@ pub fn installed_tiers() -> [bool; 2] {
         })
         .unwrap_or_default();
     let has = |t: Tier| listed.iter().any(|n| n == t.name());
-    // The accurate set-up needs the small model too, for its decisions.
-    [has(Tier::Fast), has(Tier::Fast) && has(Tier::Accurate)]
+    [has(Tier::Fast), has(Tier::Accurate)]
 }
 
 /// The last "NN%" in a piece of progress output.
@@ -214,12 +214,9 @@ pub fn install(tier: Tier, progress: &dyn Fn(String)) -> Result<(), String> {
             )?
         }
     };
-    // The accurate set-up is the large model plus the small one.
-    let wanted: &[Tier] = if tier == Tier::Accurate { &[Tier::Fast, Tier::Accurate] } else { &[Tier::Fast] };
-    let mut have = installed_tiers();
-    have[1] = have[1] || installed_names(&exe).iter().any(|n| n == Tier::Accurate.name());
-    for &t in wanted {
-        if t == Tier::Fast && have[0] || t == Tier::Accurate && have[1] {
+    let have = installed_names(&exe);
+    for t in [tier] {
+        if have.iter().any(|n| n == t.name()) {
             continue;
         }
         let what = t.label();
@@ -277,13 +274,10 @@ mod tests {
 
     #[test]
     fn a_local_planner_decides_locally() {
-        assert_eq!(decider_for("ollama:freefall-planner", true), "structured:ollama:freefall-planner");
-        assert_eq!(decider_for("ollama:freefall-planner-large", true), "structured:ollama:freefall-planner");
+        assert_eq!(decider_for("ollama:freefall-planner", true), "local");
+        assert_eq!(decider_for("ollama:freefall-planner-large", true), "local");
         assert_eq!(decider_for("openrouter:anthropic/claude-haiku-5.5", true), "openai:gpt-6-luna");
-        assert_eq!(
-            decider_for("openrouter:anthropic/claude-haiku-5.5", false),
-            "structured:openrouter:anthropic/claude-haiku-5.5"
-        );
+        assert_eq!(decider_for("openrouter:anthropic/claude-haiku-5.5", false), "local");
     }
 
     /// Runs the real install against this PC's Ollama (downloads if missing).

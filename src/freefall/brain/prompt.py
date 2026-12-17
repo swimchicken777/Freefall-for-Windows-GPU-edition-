@@ -131,6 +131,7 @@ _MAC_OPEN_LINES = """- To open an app or a folder, or to switch to an app, write
 - Prefer keyboard shortcuts inside an app: cmd+l focuses a browser address bar, cmd+t opens a new tab, cmd+n a new window or document."""
 _WIN_START_LINE = "- Press win to open Start, ctrl+l for the browser address bar, ctrl+t for a new tab and alt+tab to switch apps."
 _WIN_OPEN_LINES = """- To open an app or a folder, or to switch to an app, write open "Name" (open "Notepad", open "Calculator", open "Downloads"). Never use Start (the win key), its search or alt+tab for that.
+- Enter numbers, operators and text with the keyboard, not by clicking on-screen keys: in Calculator write type "12*8=" instead of clicking its keypad. Small keys are easy to miss with a click.
 - Inside an app: ctrl+l for the browser address bar, ctrl+t for a new tab, ctrl+n for a new window or document."""
 # No `copy`: the Windows client has no picture clipboard command.
 _WIN_OPEN_COMMAND_LINE = (

@@ -561,6 +561,13 @@ impl ActiveSession {
             let file = p.rsplit(['\\', '/']).next().unwrap_or(&p).to_lowercase();
             format!("win.{}", file.strip_suffix(".exe").unwrap_or(&file))
         });
+        // In whole-screen scope, name the app in front by its program (never
+        // by its window title, which is the app's own text): "notepad",
+        // "calculatorapp". A model that is told what is in front does not open
+        // the same app again on every turn.
+        let front = front.or_else(|| {
+            program.as_ref().map(|p| p.trim_start_matches("win.").to_string()).filter(|p| !p.is_empty())
+        });
         let state = ClientState {
             held,
             frontmost_app: front,

@@ -11,9 +11,11 @@ pub struct Bgra {
     pub data: Vec<u8>,
 }
 
-/// Frames wider than this are scaled down before encoding (the brain refuses
-/// frames over 16 MP, and models see less detail than this anyway).
-pub const MAX_WIDTH: u32 = 1920;
+/// Frames wider than this are scaled down before encoding: 1280, the size
+/// upstream's own capture uses (config `max_edge`). A 1920 px frame cost a
+/// model more than twice the image tokens and time, each turn, for detail it
+/// does not use.
+pub const MAX_WIDTH: u32 = 1280;
 
 /// Whether a captured frame's content size has pixels to read. Windows
 /// Graphics Capture sends 0x0 (or negative) sizes while a window is
