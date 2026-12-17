@@ -32,7 +32,7 @@ A voice and screen computer-use agent for Windows 10/11. Hold a key, say "open N
 You need Windows 10/11, [Python 3.11 or later](https://www.python.org/downloads/windows/), and [Rust](https://rustup.rs/) with the MSVC toolchain.
 
 ```powershell
-git clone <this repository's URL> freefall-windows-gpu
+git clone https://github.com/swimchicken777/Freefall-for-Windows-GPU-edition-.git freefall-windows-gpu
 cd freefall-windows
 
 # 1. The brain (Python)
