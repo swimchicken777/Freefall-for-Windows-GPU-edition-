@@ -888,7 +888,14 @@ fn process_bridge_events() {
             BridgeToUi::SafetyStarted(ev) => {
                 if let Some(t) = ev.target {
                     APP.with(|c| {
-                        if let Some(ref ctrl) = *c.borrow() {
+                        // In Drive the real pointer goes to the target itself: the
+                        // companion stays where it is and only shows the status.
+                        // (It flew to every click being checked, so it seemed to
+                        // chase the pointer.) The other modes move no pointer, so
+                        // there it still shows where the action lands.
+                        if let Some(ref ctrl) = *c.borrow()
+                            && ctrl.state.settings.mode != Mode::Drive
+                        {
                             let mut ost = ctrl.overlay.state.borrow_mut();
                             let now = ost.now_s();
                             ost.buddy.preview([t.x, t.y], now);
