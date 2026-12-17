@@ -1351,14 +1351,7 @@ class Session:
             elements = self.elements if self.target_app and not self.local else None
             resolver = Resolver(ax, grounder, self.ring.newest, chooser=decider, elements=elements)
             agent = LiveAgent(self, backend, resolver, decider, speak=speak)
-            last = getattr(self, "live_recap", None)
-            recap = ""
-            if last and time.monotonic() - last[0] < 900 and last[1]:
-                recap = (
-                    "\n\nThe user switched Live off and on again. Earlier in this conversation (the screen may have "
-                    "changed since; trust the newest frame over this):\n" + last[1]
-                )
-            await agent.start(recap)
+            await agent.start()
         except Exception as exc:
             # Say why (no key, a dead proxy) instead of a bare "cannot start".
             # redact() scrubs URL credentials and the proxy passwords in use.
@@ -1382,9 +1375,6 @@ class Session:
         agent, self.live = self.live, None
         if agent is None:
             return
-        with suppress(Exception):
-            # Kept in memory only, for a Live session started again soon after.
-            self.live_recap = (time.monotonic(), agent.recap())
         try:
             await agent.close()
         finally:

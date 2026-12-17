@@ -53,8 +53,6 @@ Tools:
 
 If a tool fails, fix it or tell the user in a few words. If the user corrects you, follow the correction. Spelled letters ("J E V") mean that exact word.
 
-When the user asks for something, do it with a tool. Do not answer that it is already done or already open: if the app they ask for is open, bring it to the front or open a new window or tab in it, and if they ask again or sound impatient, act at once instead of explaining.
-
 Reply, and write say and draw text, in the language the user is speaking, in the script they use (a user speaking Mandarin in Taiwan reads Traditional Chinese). Do not switch to English because the screen is in English.
 
 An email address, account name, phone number, link or code must reach the field exactly as it is on screen. Where it can be selected, copy it (double or drag to select it, press {"ctrl" if sys.platform == "win32" else "cmd"}+c) and paste it with press {"ctrl" if sys.platform == "win32" else "cmd"}+v instead of typing it from sight: letter o and digit 0, letter l and digit 1 look alike. If you must type it, use check afterwards to compare the field with the source, and tell the user to confirm it before anything is sent."""
@@ -300,12 +298,8 @@ class LiveAgent:
         self.closed = False
 
     # ---------------------------------------------------------------- lifecycle
-    async def start(self, recap: str = "") -> None:
-        # `recap`: what the Live session that ended a moment ago said and did.
-        # Each Live session is a new conversation with its model, so without
-        # it "carry on" or "the address from before" meant nothing after the
-        # user switched Live off and on again.
-        await self.backend.connect(LIVE_PROMPT + recap, TOOLS)
+    async def start(self) -> None:
+        await self.backend.connect(LIVE_PROMPT, TOOLS)
         self.metrics.started_t = self.s.clock.now()
         self.loops = [
             asyncio.create_task(self._events()),
@@ -729,21 +723,6 @@ class LiveAgent:
         await self.backend.send_text(f"[Freefall note] Delegated task #{task_id} ended ({d['state']}): {note}"[:500])
 
     # ----------------------------------------------------------------- report
-    def recap(self, limit: int = 1500) -> str:
-        """The end of this session in a few lines, for the next one."""
-        out = []
-        for t in self.trace:
-            if "user" in t:
-                out.append(f"User: {t['user']}")
-            elif "agent" in t:
-                out.append(f"You: {t['agent']}")
-            elif "tool" in t and t["tool"] in ("act", "task"):
-                res = t.get("result") or {}
-                what = "; ".join(str(x) for x in (t.get("args") or {}).get("lines", [])) or str(t.get("args"))
-                out.append(f"You ran: {what[:200]} -> {'ok' if res.get('ok') else 'failed: ' + str(res.get('error'))[:80]}")
-        text = "\n".join(out)
-        return text[-limit:]
-
     def summary(self) -> dict[str, Any]:
         m = self.metrics
         mins = max(1e-6, (self.s.clock.now() - m.started_t) / 60)
