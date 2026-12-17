@@ -212,7 +212,19 @@ pub struct DisplayPanel {
     pub surface: LayeredSurface,
     pub click_through: bool,
     pub was_blank: bool,
+    /// The last presented frame held only the idle companion (see
+    /// `step_overlay`), where it was drawn, and when.
+    pub last_simple: bool,
+    pub last_tip: Option<Pt>,
+    pub last_present: std::time::Instant,
 }
+
+/// The idle companion and its glow fit in this many pixels around its tip.
+const BUDDY_DIRTY_PAD: f64 = 280.0;
+/// A companion that is not moving only breathes: this often is enough.
+const IDLE_FRAME: std::time::Duration = std::time::Duration::from_millis(1000);
+/// While the resting companion follows the pointer, 30 frames a second.
+const FOLLOW_FRAME: std::time::Duration = std::time::Duration::from_millis(30);
 
 #[derive(Default)]
 pub struct OverlayCallbacks {
@@ -353,6 +365,9 @@ impl OverlayManager {
                     surface: surf,
                     click_through: true,
                     was_blank: false,
+                    last_simple: false,
+                    last_tip: None,
+                    last_present: std::time::Instant::now(),
                 });
             }
         }
@@ -391,8 +406,59 @@ fn set_click_through(hwnd: HWND, click_through: bool) {
     }
 }
 
+thread_local! {
+    /// ticks, blank, skipped, partial, full, seconds spent: FREEFALL_UI_PERF=1.
+    static PERF: std::cell::Cell<(u32, u32, u32, u32, u32, f64)> = const { std::cell::Cell::new((0, 0, 0, 0, 0, 0.0)) };
+}
+
+fn perf_note(kind: usize) {
+    PERF.with(|c| {
+        let mut v = c.get();
+        match kind {
+            0 => v.1 += 1,
+            1 => v.2 += 1,
+            2 => v.3 += 1,
+            _ => v.4 += 1,
+        }
+        c.set(v);
+    });
+}
+
 fn step_overlay() {
+    let t0 = std::time::Instant::now();
+    step_overlay_inner();
+    PERF.with(|c| {
+        let mut v = c.get();
+        v.0 += 1;
+        v.5 += t0.elapsed().as_secs_f64();
+        if v.0 >= 300 {
+            if std::env::var_os("FREEFALL_UI_PERF").is_some_and(|x| x == "1") {
+                eprintln!(
+                    "overlay perf: {} ticks, blank {} skipped {} partial {} full {}, {:.1} ms total, {:.1} ms in partial frames",
+                    v.0, v.1, v.2, v.3, v.4, v.5 * 1000.0, PARTIAL_S.with(|c| c.replace(0.0)) * 1000.0
+                );
+            }
+            v = (0, 0, 0, 0, 0, 0.0);
+        }
+        c.set(v);
+    });
+}
+
+fn step_overlay_inner() {
     let ptr = current_pointer();
+    let t_part = std::time::Instant::now();
+    let before = PERF.with(|c| c.get().3);
+    step_overlay_body(ptr);
+    if PERF.with(|c| c.get().3) != before {
+        PARTIAL_S.with(|c| c.set(c.get() + t_part.elapsed().as_secs_f64()));
+    }
+}
+
+thread_local! {
+    static PARTIAL_S: std::cell::Cell<f64> = const { std::cell::Cell::new(0.0) };
+}
+
+fn step_overlay_body(ptr: Pt) {
     let mut timed_out_confirm: Option<String> = None;
     let mut on_confirm_cb_id: Option<String> = None;
 
@@ -407,8 +473,21 @@ fn step_overlay() {
         }
         st.drawing.tick(now);
 
-        let dark = resolve_dark(st.theme_mode);
-        let reduce = reduce_motion();
+        // Both are system lookups (registry, SystemParametersInfo): once a
+        // second is plenty, not once a frame.
+        thread_local! {
+            static SYS: std::cell::Cell<(f64, bool, bool)> = const { std::cell::Cell::new((-10.0, false, false)) };
+        }
+        let (dark, reduce) = SYS.with(|c| {
+            let (at, d, r) = c.get();
+            if now - at < 1.0 {
+                (d, r)
+            } else {
+                let v = (resolve_dark(st.theme_mode), reduce_motion());
+                c.set((now, v.0, v.1));
+                v
+            }
+        });
 
         // Hit-test drawing layer
         let hit = if st.drawing.board.items.is_empty() {
@@ -488,9 +567,60 @@ fn step_overlay() {
                     st.panels[idx].click_through = true;
                     set_click_through(hwnd, true);
                 }
+                perf_note(0);
                 continue;
             }
             st.panels[idx].was_blank = panel_is_blank;
+
+            // Nothing but the idle companion (or nothing at all) on this
+            // display: the frame differs from the last one only around the
+            // companion. Repainting and re-uploading the whole display 60
+            // times a second for that made the desktop lag, so such a frame
+            // redraws a small rectangle, and only 4 times a second while the
+            // pointer rests.
+            use freefall_client_core::buddy::BuddyState as Bs;
+            let simple = items.is_empty()
+                && matches!(st.buddy.state, Bs::Idle | Bs::Done | Bs::Paused | Bs::Error)
+                && st.buddy.confirm.is_none()
+                && st.buddy.bubble.is_none()
+                && st.buddy.ripple.is_none()
+                && st.buddy.burst_start.is_none()
+                && st.buddy.pose.trail.is_empty()
+                && st.buddy.mic_level <= 0.01;
+            if !simple && PERF.with(|c| c.get().0) == 0 && std::env::var_os("FREEFALL_UI_PERF").is_some_and(|x| x == "1") {
+                eprintln!(
+                    "overlay full frame because: items {} state {:?} confirm {} bubble {} ripple {} burst {} trail {} mic {:.3}",
+                    items.len(),
+                    st.buddy.state,
+                    st.buddy.confirm.is_some(),
+                    st.buddy.bubble.is_some(),
+                    st.buddy.ripple.is_some(),
+                    st.buddy.burst_start.is_some(),
+                    st.buddy.pose.trail.len(),
+                    st.buddy.mic_level
+                );
+            }
+            let was_simple = st.panels[idx].last_simple;
+            let prev_tip = st.panels[idx].last_tip;
+            let moved = prev_tip.is_none_or(|p| (p[0] - tip[0]).abs() > 0.5 || (p[1] - tip[1]).abs() > 0.5);
+            let since = st.panels[idx].last_present.elapsed();
+            if simple && was_simple && since < if moved { FOLLOW_FRAME } else { IDLE_FRAME } {
+                perf_note(1);
+                continue;
+            }
+            let dirty = match (simple && was_simple, prev_tip) {
+                (true, Some(p)) => Some(windows::Win32::Foundation::RECT {
+                    left: (p[0].min(tip[0]) - bounds[0] - BUDDY_DIRTY_PAD).floor() as i32,
+                    top: (p[1].min(tip[1]) - bounds[1] - BUDDY_DIRTY_PAD).floor() as i32,
+                    right: (p[0].max(tip[0]) - bounds[0] + BUDDY_DIRTY_PAD).ceil() as i32,
+                    bottom: (p[1].max(tip[1]) - bounds[1] + BUDDY_DIRTY_PAD).ceil() as i32,
+                }),
+                _ => None,
+            };
+            perf_note(if dirty.is_some() { 2 } else { 3 });
+            st.panels[idx].last_simple = simple;
+            st.panels[idx].last_tip = Some(tip);
+            st.panels[idx].last_present = std::time::Instant::now();
 
             let hover = st.drawing.hover.clone();
             let mut panel_cards = HashMap::new();
@@ -499,6 +629,7 @@ fn step_overlay() {
                 hwnd,
                 bounds[0] as i32,
                 bounds[1] as i32,
+                dirty,
                 |canvas| {
                     panel_cards = paint_draw_layer(
                         canvas,

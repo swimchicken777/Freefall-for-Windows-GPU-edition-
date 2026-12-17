@@ -292,11 +292,18 @@ impl LayeredSurface {
         Ok(())
     }
 
+    /// Redraw the surface and hand it to the compositor. With `dirty` (surface
+    /// pixels) only that rectangle is cleared, drawn and uploaded: a
+    /// full-screen overlay that repaints a small moving shape then costs a
+    /// small rectangle per frame instead of the whole display. Everything
+    /// outside `dirty` keeps the pixels of the last full frame, so the caller
+    /// passes it only when nothing outside it changed.
     pub fn render_and_present(
         &self,
         hwnd: HWND,
         win_x: i32,
         win_y: i32,
+        dirty: Option<RECT>,
         draw: impl FnOnce(&Canvas),
     ) -> Result<(), String> {
         let bound = RECT {
@@ -305,26 +312,58 @@ impl LayeredSurface {
             right: self.width,
             bottom: self.height,
         };
+        let dirty = dirty
+            .map(|r| RECT {
+                left: r.left.clamp(0, self.width),
+                top: r.top.clamp(0, self.height),
+                right: r.right.clamp(0, self.width),
+                bottom: r.bottom.clamp(0, self.height),
+            })
+            .filter(|r| r.right > r.left && r.bottom > r.top);
         unsafe {
+            // Binding the target to the dirty rectangle alone is what makes a
+            // partial frame cheap: the target then reads back and writes only
+            // those pixels. The origin moves to the rectangle's corner, so
+            // shift drawing back to surface coordinates.
             self.rt
-                .BindDC(self.dc, &bound)
+                .BindDC(self.dc, dirty.as_ref().unwrap_or(&bound))
                 .map_err(|e| format!("BindDC: {e}"))?;
             let target: ID2D1RenderTarget = self.rt.cast().map_err(|e| format!("cast rt: {e}"))?;
             target.BeginDraw();
+            let (ox, oy) = dirty.map_or((0.0, 0.0), |r| (-(r.left as f32), -(r.top as f32)));
+            target.SetTransform(&windows_numerics::Matrix3x2 {
+                M11: 1.0,
+                M12: 0.0,
+                M21: 0.0,
+                M22: 1.0,
+                M31: ox,
+                M32: oy,
+            });
             target.Clear(Some(&to_d2d_color(Rgba::CLEAR)));
-            with_d2d(|ctx| {
+            let drawn = with_d2d(|ctx| {
                 let canvas = Canvas { ctx, rt: &target };
                 draw(&canvas);
                 Ok(())
-            })?;
+            });
             target.EndDraw(None, None).map_err(|e| format!("EndDraw: {e}"))?;
+            drawn?;
 
-            let dst = POINT { x: win_x, y: win_y };
-            let size = SIZE {
-                cx: self.width,
-                cy: self.height,
+            // A partial frame also shrinks the window itself to the dirty
+            // rectangle (UpdateLayeredWindow moves and resizes in the same
+            // call), so the compositor blends a small window instead of a
+            // display-sized one. The next full frame restores the full size.
+            let (dst, size, src) = match dirty {
+                Some(r) => (
+                    POINT { x: win_x + r.left, y: win_y + r.top },
+                    SIZE { cx: r.right - r.left, cy: r.bottom - r.top },
+                    POINT { x: r.left, y: r.top },
+                ),
+                None => (
+                    POINT { x: win_x, y: win_y },
+                    SIZE { cx: self.width, cy: self.height },
+                    POINT { x: 0, y: 0 },
+                ),
             };
-            let src = POINT { x: 0, y: 0 };
             let blend = BLENDFUNCTION {
                 BlendOp: AC_SRC_OVER as u8,
                 BlendFlags: 0,

@@ -691,9 +691,20 @@ fn process_bridge_events() {
                 APP.with(|c| {
                     if let Some(ref mut ctrl) = *c.borrow_mut() {
                         ctrl.state.label = BuddyState::from_label(&label);
+                        // The brain reports "listening" between tasks even
+                        // with the microphone closed. The companion then
+                        // animated its listening rings forever, which
+                        // repainted the whole display 60 times a second.
+                        // It listens only while this app holds the mic open.
+                        let mic_open = ctrl.state.listening || ctrl.state.live;
+                        let resting = ctrl.state.label == BuddyState::Listening && !mic_open;
                         let mut ost = ctrl.overlay.state.borrow_mut();
                         let now = ost.now_s();
-                        ost.buddy.set_label(&label, detail.as_deref(), now);
+                        if resting {
+                            ost.buddy.set_state(BuddyState::Idle, None, now);
+                        } else {
+                            ost.buddy.set_label(&label, detail.as_deref(), now);
+                        }
                     }
                 });
             }

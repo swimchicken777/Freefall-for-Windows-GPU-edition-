@@ -711,6 +711,24 @@ extern "system" fn popover_wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam:
             LRESULT(0)
         }
         WM_TIMER => {
+            // The timer exists for moving parts (the running task's clock,
+            // the listening indicator). At rest nothing on the panel changes
+            // between snapshots, and repainting it 4 times a second was a
+            // steady drain; update_popover invalidates when content changes.
+            let animated = POP.with(|c| {
+                c.try_borrow().ok().and_then(|b| {
+                    b.as_ref().map(|u| {
+                        let s = &u.snapshot;
+                        s.active_title.is_some()
+                            || s.listening
+                            || s.live
+                            || matches!(s.status, Some(ConnectionStatus::Connecting))
+                    })
+                })
+            });
+            if animated != Some(true) {
+                return LRESULT(0);
+            }
             unsafe { let _ = InvalidateRect(Some(hwnd), None, false); }
             LRESULT(0)
         }

@@ -101,7 +101,9 @@ pub fn paint_drop(
             M31: cx - cx * c + cy * s,
             M32: cy - cx * s - cy * c,
         };
-        unsafe { canvas.rt.SetTransform(&rot) };
+        // Compose with the surface's own transform (a partial redraw shifts
+        // the origin) instead of replacing it.
+        unsafe { canvas.rt.SetTransform(&(rot * prev_xform)) };
     }
 
     if let Some(geo) = drop_geometry(canvas, dx, dy, eff_size) {
