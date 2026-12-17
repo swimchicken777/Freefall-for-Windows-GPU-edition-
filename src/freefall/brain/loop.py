@@ -485,6 +485,10 @@ class Brain:
         self.task_from_partial = False
         self._done_summary: str | None = None
         self._last_dispatch_t: float | None = None
+        # The dispatch time at the last needs_replan interrupt (False: none
+        # yet). While it still equals _last_dispatch_t, nothing was acted on
+        # since that interrupt, so the planner already has the new screen.
+        self._replanned_at: float | None | bool = False
         self._last_dispatch_client_t: float | None = None  # the client's own clock (ack `at`)
         self._last_posted_client_t: float | None = None  # same, for _last_mutating_cmd only
         self._last_mutating_cmd: Command | None = None
@@ -2045,6 +2049,12 @@ class Brain:
     async def _replan_watch(self, request_t: float) -> None:
         """Mid-stream stale-plan detection: an unexpected screen change (not
         right after our own action) triggers a `needs_replan` question."""
+        if self._replanned_at is not False and self._replanned_at == self._last_dispatch_t:
+            # The last turn was already stopped for a re-plan and no command
+            # ran since: stopping again before the planner writes a line only
+            # burns turns (seen on Windows, where our own window and a busy
+            # page change every frame: ten empty turns in 14 s). Not upstream.
+            return
         checked_seq = 0
         base = self.ring.newest()  # what the planner was shown
         while True:
@@ -2074,6 +2084,7 @@ class Brain:
             if answers and (answers[0].probability or 0) >= 0.6:
                 self.print(f"needs_replan p={answers[0].probability:.2f}: stopping this turn")
                 self.feedback.append("The screen changed unexpectedly; re-plan from the new screenshot.")
+                self._replanned_at = self._last_dispatch_t
                 self.interrupt("needs_replan")
                 return
 

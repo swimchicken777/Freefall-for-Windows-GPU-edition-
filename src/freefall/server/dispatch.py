@@ -357,7 +357,9 @@ RECOVERY_HINTS = {
     "no_target_app": 'no app is receiving input yet. Write open "App name" for the app you need, or click '
     "inside one of its windows first; system-wide shortcuts such as Spotlight do not work here.",
     "open_not_found": "no app, folder or document has that name on this computer. Use the exact app name, or "
-    "do the job in an app that is already open (for a file, use that app's own File > Open or Import).",
+    "do the job in an app that is already open (for a file, use that app's own File > Open or Import). A service "
+    "that is not installed (Discord, Gmail, YouTube and the like) works on its website: use the browser tab that "
+    'already shows it, or write open "https://..." with its address.',
     "off_target_app": "this session is limited to one app, so another app or a folder cannot be opened. Do the "
     "task inside the shared app, or tell the user with say to choose that app in the app list of the ask window, or "
     "to switch to Drive mode, which works across apps.",
