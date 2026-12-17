@@ -81,7 +81,9 @@ Freefall 會出現在系統匣。接著選擇模型在哪裡執行：
 
 ### 建置安裝檔
 
-`clients\windows\packaging\build-installer.ps1` 會建出 x64 的 MSI 安裝檔，內含程式、python.org 官方簽章的 Python，以及大腦程式和經雜湊鎖定的相依套件，所以安裝的電腦不需要 Rust 或 Python。建置時需要 .NET SDK（WiX 使用），可在 x64 或 Arm64 上執行。安裝檔**沒有程式碼簽章**（Windows 會警告發行者不明），目前只在 x64 模擬環境下檢查過，還沒有在原生 x64 電腦上驗證；尚未發布任何安裝檔。
+`clients\windows\packaging\build-installer.ps1` 會建出 x64 的 MSI 安裝檔，內含程式、python.org 官方簽章的 Python，以及大腦程式和經雜湊鎖定的相依套件，所以安裝的電腦不需要 Rust 或 Python。建置時需要 .NET SDK（WiX 使用），可在 x64 或 Arm64 上執行。安裝檔**沒有程式碼簽章**（Windows 會警告發行者不明），目前只在 x64 模擬環境下檢查過，還沒有在原生 x64 電腦上驗證。
+
+**下載：**最新的安裝檔在 [Releases 頁面](https://github.com/swimchicken777/Freefall-for-Windows-GPU-edition-/releases)。安裝版可以使用打字、雲端模型、雲端語音辨識和 Windows 內建語音。本機語音辨識（Parakeet）和 Edge 語音目前無法從安裝版的設定頁安裝（內附的 Python 沒有套件安裝工具），需要這兩項請從原始碼執行。本機模型需要另外安裝 Ollama。
 
 ## 使用方式
 

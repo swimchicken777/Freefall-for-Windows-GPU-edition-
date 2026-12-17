@@ -81,7 +81,9 @@ Voice needs a speech-to-text model: Settings → Voice & Shortcuts.
 
 ### Building the installer
 
-`clients\windows\packaging\build-installer.ps1` builds an x64 MSI with the app, a signed python.org Python and the brain with its hash-locked dependencies, so the PC it is installed on needs neither Rust nor Python. It needs the .NET SDK (for WiX) and runs on x64 or Arm64. The installer is **not code-signed** (Windows will warn about an unknown publisher) and has so far only been checked under x64 emulation, not on a native x64 PC; no installer is published yet.
+`clients\windows\packaging\build-installer.ps1` builds an x64 MSI with the app, a signed python.org Python and the brain with its hash-locked dependencies, so the PC it is installed on needs neither Rust nor Python. It needs the .NET SDK (for WiX) and runs on x64 or Arm64. The installer is **not code-signed** (Windows will warn about an unknown publisher) and has so far only been checked under x64 emulation, not on a native x64 PC.
+
+**Download:** the latest installer is on the [Releases page](https://github.com/swimchicken777/Freefall-for-Windows-GPU-edition-/releases). In the installed build, typing, cloud models, cloud speech-to-text and the Windows voice work. On-device speech (Parakeet) and the Edge voice cannot be installed from its settings yet (the bundled Python has no package installer); for those, run from source. Local models need Ollama installed separately.
 
 ## Use it
 

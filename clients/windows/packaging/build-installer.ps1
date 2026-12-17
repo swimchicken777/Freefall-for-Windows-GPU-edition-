@@ -55,13 +55,20 @@ $CargoHome = if ($env:CARGO_HOME) { $env:CARGO_HOME } else { Join-Path $HOME ".c
 $TargetDir = if ($env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR } else { Join-Path $Root "clients\target" }
 $PreviousRustFlags = $env:RUSTFLAGS
 try {
-  $env:RUSTFLAGS = "--remap-path-prefix=$Root=freefall --remap-path-prefix=$CargoHome=cargo"
+  # +crt-static: the Visual C++ runtime is linked into the exe. Without it the
+  # app needs vcruntime140.dll on the PC and does not start where the Visual
+  # C++ Redistributable was never installed (the first x64 test: no tray icon).
+  $env:RUSTFLAGS = "--remap-path-prefix=$Root=freefall --remap-path-prefix=$CargoHome=cargo -C target-feature=+crt-static"
   cargo build --locked --release --target $Triple --manifest-path (Join-Path $Root "clients\Cargo.toml") -p freefall-windows --bin freefall-ui
   if ($LASTEXITCODE -ne 0) { throw "cargo build failed" }
 } finally {
   $env:RUSTFLAGS = $PreviousRustFlags
 }
 Copy-Item -LiteralPath (Join-Path $TargetDir "$Triple\release\freefall-ui.exe") -Destination (Join-Path $Stage "bin")
+# The app must start on a PC with nothing else installed: fail the build if it
+# still asks for the Visual C++ runtime.
+$ExeText = [Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes((Join-Path $Stage "bin\freefall-ui.exe")))
+if ($ExeText -match '(?i)vcruntime140|msvcp140') { throw "freefall-ui.exe still needs the Visual C++ runtime DLLs" }
 
 Write-Host "2/4 python.org embeddable Python $PythonVersion (x64), checked and signed"
 $PythonUrl = "https://www.python.org/ftp/python/$PythonVersion/python-$PythonVersion-embed-amd64.zip"
