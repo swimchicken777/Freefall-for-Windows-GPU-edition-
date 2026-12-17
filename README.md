@@ -1,10 +1,12 @@
-# Freefall for Windows · GPU edition
+# Freefall for Windows (GPU edition)
+
+*An independent Windows edition, not an official Freefall release.*
 
 **Say what you want; it works your Windows PC for you — and the model can run on your own GPU.**
 
 A voice and screen computer-use agent for Windows 10/11. Hold a key, say "open Notepad and write a shopping list", and a companion on screen opens the app and types. This is a Windows edition of [Freefall](https://github.com/walidboulanouar/freefall), the open-source alternative to OpenAI Skydive.
 
-> **Early preview.** It works on the machine it was built on; see [What is tested](#what-is-tested) for exactly what has and has not been checked.
+> **Early preview.** Tested on one Windows 11 Arm64 machine only. The x64 build compiles but has not been run on a native x64 PC. See [What is tested](#what-is-tested) for exactly what has and has not been checked.
 
 <p align="center">
   <img src="assets/windows-companion-states.png" alt="The companion in its seven states: idle, listening, thinking, working, paused, error, done." width="820">
@@ -30,7 +32,7 @@ A voice and screen computer-use agent for Windows 10/11. Hold a key, say "open N
 You need Windows 10/11, [Python 3.11 or later](https://www.python.org/downloads/windows/), and [Rust](https://rustup.rs/) with the MSVC toolchain.
 
 ```powershell
-git clone <this repository's URL> freefall-windows
+git clone <this repository's URL> freefall-windows-gpu
 cd freefall-windows
 
 # 1. The brain (Python)
@@ -117,17 +119,24 @@ This is software that operates a computer on its own. Watch it while it works, a
 
 Checked on the development machine (Windows 11 on Arm64, NVIDIA GPU):
 
-- Typed and spoken requests in Drive mode with a cloud model: opening apps, switching to a running app, typing one and several lines.
-- The one-click local models: download, registration, detection, and a planning-only request on both set-ups.
+- Typed and spoken requests in Drive mode with a cloud model: opening apps, switching to a running app, typing one and several lines, simple sums in Calculator. About a dozen runs, in Notepad and Calculator only.
+- The one-click local models: download, registration, detection. Real tasks with them did not finish (see above).
+- On-screen grounding and local speech, with the scripts in `bench/`.
+- The Windows client's unit tests (74 pass).
 - The confirmation rules, as 17 automated tests (send, delete, pay, password, quit, close ask; ordinary typing and clicking do not).
 - The x64 build compiles and passes its built-in self-test (run under emulation).
 
 Not yet checked:
 
 - Confirmations inside real mail and shopping apps.
-- A multi-step task carried out for real with a local model.
+- Browsers, File Explorer and longer multi-step tasks, in any systematic way.
 - Installing Ollama automatically on a PC that does not have it.
 - A native x64 PC, the MSI installer, and Live mode.
+
+Known problems:
+
+- A task can be reported as done with a wrong result (seen once: a sum typed onto a digit left in Calculator).
+- `pytest` shows 10 failures and 2 collection errors that come from files this repository does not carry (upstream's CI workflows, install script and MSI sources), and `tests/test_server.py::test_stale_replans` can time out when the machine is busy; it passes on its own.
 
 ## Where this comes from
 

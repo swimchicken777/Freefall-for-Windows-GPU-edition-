@@ -71,7 +71,7 @@ impl Tier {
 pub const LOCAL_DECIDER: &str = "local";
 
 /// A short description for the card.
-pub const BLURB: &str = "Open Qwen3-VL models on this PC's GPU through Ollama. Nothing leaves this PC.";
+pub const BLURB: &str = "Experimental: open Qwen3-VL models on this PC's GPU. Nothing leaves this PC, but tasks may not finish.";
 
 const NO_WINDOW: u32 = 0x0800_0000;
 
