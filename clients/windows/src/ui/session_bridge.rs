@@ -473,7 +473,7 @@ impl ActiveSession {
                 frame: size,
             },
         ));
-        while self.frames.len() > 16 {
+        while self.frames.len() > 96 {
             self.frames.pop_front();
         }
         if let Some(target) = self.binding()
@@ -483,7 +483,7 @@ impl ActiveSession {
             self.table_serial += 1;
             let table = format!("t{}", self.table_serial);
             self.tables.push_back((table.clone(), elements.clone()));
-            while self.tables.len() > 8 {
+            while self.tables.len() > 96 {
                 self.tables.pop_front();
             }
             self.last_table = Some((elements.clone(), size));
@@ -562,6 +562,67 @@ impl ActiveSession {
                 }
             }
         }
+    }
+
+    /// Same rules as `Session::run_element` in the client core: the element
+    /// is re-read and must be unchanged, a disabled one is refused, and
+    /// Background mode never takes the foreground.
+    fn run_element(&mut self, c: &WireCommand, line: &Line) -> Result<serde_json::Value, String> {
+        use freefall_client_core::backend::AxAction;
+        let target = self.binding().ok_or("no_target_app")?;
+        let r = c.element.as_ref().ok_or("bad_command: element line without a table")?;
+        let n = match line {
+            Line::PressElement { n } | Line::TypeElement { n, .. } | Line::FocusElement { n } => *n,
+            _ => return Err("bad_command: not an element line".into()),
+        };
+        if n != r.n {
+            return Err("bad_command: element id differs from the table reference".into());
+        }
+        let (_, table) = self.tables.iter().find(|(t, _)| *t == r.table).ok_or("stale_target")?;
+        let el = table.iter().find(|e| e.n == Some(n)).cloned().ok_or("stale_target")?;
+        let m = self.frames.back().map(|(_, m)| *m).ok_or("no_frame_mapping")?;
+        let tree = self.backends.ax.tree(target, m.region, m.frame)?;
+        let (now, _) = privacy::element_table(&tree, target, m.frame);
+        let same = |e: &freefall_protocol::AxElement| {
+            e.role == el.role
+                && (e.title.as_ref(), e.label.as_ref(), e.placeholder.as_ref(), e.id.as_ref())
+                    == (el.title.as_ref(), el.label.as_ref(), el.placeholder.as_ref(), el.id.as_ref())
+                && (e.x - el.x).abs() <= 1
+                && (e.y - el.y).abs() <= 1
+                && (e.w - el.w).abs() <= 1
+                && (e.h - el.h).abs() <= 1
+        };
+        let current = now.into_iter().find(same).ok_or("stale_target")?;
+        let action = match line {
+            Line::PressElement { .. } => AxAction::Press,
+            Line::FocusElement { .. } => AxAction::Focus,
+            Line::TypeElement { text, .. } => AxAction::Insert(text.clone()),
+            _ => return Err("bad_command: not an element line".into()),
+        };
+        if current.enabled == Some(false) && action != AxAction::Focus {
+            return Err("element_disabled".into());
+        }
+        if self.cfg.mode == Mode::Background
+            && (matches!(action, AxAction::Focus)
+                || (matches!(action, AxAction::Press)
+                    && matches!(current.role.as_str(), "field" | "combobox" | "document")))
+        {
+            return Err(
+                "background_focus: focusing would steal the foreground in Background mode; use coordinates or Drive mode"
+                    .into(),
+            );
+        }
+        let read_back = json!({ "role": current.role, "title": current.title, "label": current.label });
+        if self.cfg.mode == Mode::DryRun {
+            let verb = match action {
+                AxAction::Press => "press",
+                AxAction::Focus => "focus",
+                AxAction::Insert(_) => "insert",
+            };
+            return Ok(json!({ "via": "dry-run", "planned": [format!("ax {verb} #{n}")], "element": read_back }));
+        }
+        let via = self.backends.ax.act(target, &current, &action)?;
+        Ok(json!({ "via": via, "element": read_back }))
     }
 
     fn run_command(&mut self, c: &WireCommand, inbox: &Arc<Mutex<VecDeque<BridgeToUi>>>, hwnd_raw: isize) -> CommandResult {
@@ -680,6 +741,34 @@ impl ActiveSession {
                 at,
                 error: Some(e),
                 observed: None,
+            };
+        }
+
+        // Element lines (`press #2`, `type #1 "text"`, `focus #1`) act on the
+        // accessibility element, not on coordinates. This bridge used to send
+        // them to the coordinate planner, which posted nothing useful and
+        // still answered "ok": the task looked done and nothing had happened.
+        if line.is_element() {
+            let outcome = self.run_element(c, &line);
+            if let Err(ref e) = outcome {
+                eprintln!("element command refused: {} -> {e}", c.line);
+            }
+            let at = self.now();
+            return match outcome {
+                Ok(observed) => CommandResult {
+                    cmd_id: c.cmd_id.clone(),
+                    ok: true,
+                    at,
+                    error: None,
+                    observed: Some(observed),
+                },
+                Err(error) => CommandResult {
+                    cmd_id: c.cmd_id.clone(),
+                    ok: false,
+                    at,
+                    error: Some(error),
+                    observed: None,
+                },
             };
         }
 
