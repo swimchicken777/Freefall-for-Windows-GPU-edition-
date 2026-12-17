@@ -247,7 +247,7 @@ fn ensure_brain_running(cfg: &BridgeConfig, inbox: &Arc<Mutex<VecDeque<BridgeToU
         .arg("--port")
         .arg(addr.port().to_string())
         .env("FREEFALL_EXIT_WITH_APP", "1")
-        .env_remove("FREEFALL_OWNER_TOKEN")
+        .env_remove(super::owner::OWNER_TOKEN_ENV)
         .stdin(Stdio::piped())
         .stdout(Stdio::null())
         .stderr(Stdio::null());
@@ -271,6 +271,10 @@ fn ensure_brain_running(cfg: &BridgeConfig, inbox: &Arc<Mutex<VecDeque<BridgeToU
         if !clean.is_empty() {
             cmd.env(base_url_env_name(vendor), clean);
         }
+    }
+    // A fresh token per app run: only this app can then turn Drive on.
+    if let Some(token) = super::owner::token() {
+        cmd.env(super::owner::OWNER_TOKEN_ENV, token);
     }
     let injected = KeyStore::default_store().env_vars();
     let app_key_names: Vec<String> = injected.iter().map(|(k, _)| k.clone()).collect();
@@ -426,6 +430,14 @@ impl ActiveSession {
             drive_consent: Some(self.cfg.drive_consent),
             platform: Some("windows".into()),
         };
+        // Prove this is the app that started the brain: without it the brain
+        // refuses Drive for every client (and closed the session when the
+        // saved mode was Drive).
+        let mut create = serde_json::to_value(&create).map_err(|e| e.to_string())?;
+        if let (Some((nonce, proof)), Some(obj)) = (super::owner::proof(), create.as_object_mut()) {
+            obj.insert("owner_nonce".into(), json!(nonce));
+            obj.insert("owner_proof".into(), json!(proof));
+        }
         self.send_json(ev::SESSION_CREATE, &create)
     }
 

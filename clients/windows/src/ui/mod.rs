@@ -21,6 +21,7 @@ pub mod onboarding_art;
 pub mod onboarding_style;
 pub mod onboarding_voice;
 pub mod overlay;
+pub mod owner;
 pub mod popover;
 pub mod self_test;
 pub mod session_bridge;
