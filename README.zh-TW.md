@@ -79,6 +79,10 @@ Freefall 會出現在系統匣。接著選擇模型在哪裡執行：
 
 語音需要一個語音轉文字模型：設定 → Voice & Shortcuts。
 
+### 建置安裝檔
+
+`clients\windows\packaging\build-installer.ps1` 會建出 x64 的 MSI 安裝檔，內含程式、python.org 官方簽章的 Python，以及大腦程式和經雜湊鎖定的相依套件，所以安裝的電腦不需要 Rust 或 Python。建置時需要 .NET SDK（WiX 使用），可在 x64 或 Arm64 上執行。安裝檔**沒有程式碼簽章**（Windows 會警告發行者不明），目前只在 x64 模擬環境下檢查過，還沒有在原生 x64 電腦上驗證；尚未發布任何安裝檔。
+
 ## 使用方式
 
 - `Ctrl+Shift+Space` 開啟詢問視窗；輸入要求後按 Enter。
@@ -155,7 +159,7 @@ Freefall 會出現在系統匣。接著選擇模型在哪裡執行：
 - 在真實的郵件和購物程式中的確認行為。
 - 瀏覽器、檔案總管，以及較長的多步驟任務，都還沒有系統性地測過。
 - 在沒有 Ollama 的電腦上自動安裝 Ollama。
-- 原生 x64 電腦、MSI 安裝檔，以及 Live 模式。
+- 原生 x64 電腦、在其上用 MSI 安裝，以及 Live 模式。
 
 已知問題：
 

@@ -79,6 +79,10 @@ Freefall appears in the system tray. Then choose where the model runs:
 
 Voice needs a speech-to-text model: Settings → Voice & Shortcuts.
 
+### Building the installer
+
+`clients\windows\packaging\build-installer.ps1` builds an x64 MSI with the app, a signed python.org Python and the brain with its hash-locked dependencies, so the PC it is installed on needs neither Rust nor Python. It needs the .NET SDK (for WiX) and runs on x64 or Arm64. The installer is **not code-signed** (Windows will warn about an unknown publisher) and has so far only been checked under x64 emulation, not on a native x64 PC; no installer is published yet.
+
 ## Use it
 
 - `Ctrl+Shift+Space` opens the ask window; type a request and press Enter.
@@ -155,7 +159,7 @@ Not yet checked:
 - Confirmations inside real mail and shopping apps.
 - Browsers, File Explorer and longer multi-step tasks, in any systematic way.
 - Installing Ollama automatically on a PC that does not have it.
-- A native x64 PC, the MSI installer, and Live mode.
+- A native x64 PC, installing from the MSI on one, and Live mode.
 
 Known problems:
 
