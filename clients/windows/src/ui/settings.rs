@@ -34,6 +34,7 @@ use super::d2d::{
     AlignH, AlignV, Canvas, LayeredSurface, apply_window_icon, rgba_to_colorref,
     set_edit_cue_banner, style_window_frame, window_outer_size, with_d2d, work_area,
 };
+use super::local_model;
 use super::dpapi_keys::{
     CUSTOM_ENV_PREFIX, KEY_ENVS, KeyStore, default_base_url, is_valid_env_name, validate_base_url,
     vendor_env_name,
@@ -62,6 +63,19 @@ const TTS_URL_INPUT_ID: usize = 6010;
 
 const WM_TTS_ASYNC_DONE: u32 = WM_APP + 241;
 const WM_VOICE_STATUS_DONE: u32 = WM_APP + 242;
+const WM_LOCAL_MODEL: u32 = WM_APP + 243;
+/// Lines from the local-model install running on its worker thread: the text
+/// to show, and once it has ended whether it worked.
+static PENDING_LOCAL: Mutex<Vec<(String, Option<bool>)>> = Mutex::new(Vec::new());
+
+fn post_local(hwnd_raw: isize, text: String, done: Option<bool>) {
+    if let Ok(mut g) = PENDING_LOCAL.lock() {
+        g.push((text, done));
+    }
+    unsafe {
+        let _ = PostMessageW(Some(HWND(hwnd_raw as *mut _)), WM_LOCAL_MODEL, WPARAM(0), LPARAM(0));
+    }
+}
 static PENDING_TTS_NOTE: Mutex<Option<String>> = Mutex::new(None);
 static PENDING_VOICE_STATUS: Mutex<Option<(TtsStatus, SpeechModelStatus)>> = Mutex::new(None);
 
@@ -156,6 +170,7 @@ enum SetHit {
     OpenReleases,
     RefreshClis,
     UseChatGptPlan,
+    UseLocalModel,
 }
 
 pub struct SettingsCallbacks {
@@ -186,6 +201,9 @@ struct SettingsUi {
     brain_note: String,
     speech_note: String,
     notes_msg: String,
+    local_note: String,
+    local_busy: bool,
+    local_installed: bool,
     recorder: ShortcutRecorder,
     tts_status: TtsStatus,
     speech_status: SpeechModelStatus,
@@ -251,7 +269,7 @@ pub fn open_settings_at(settings: Settings, initial_tab: Option<SettingsTab>, cb
             let _ = RegisterClassW(&wc);
             let style = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_VISIBLE | WS_CLIPCHILDREN;
             let ex = WINDOW_EX_STYLE(0);
-            let (w, h) = window_outer_size(740, 590, style, ex);
+            let (w, h) = window_outer_size(740, 668, style, ex);
             let wa = work_area();
             let px = wa.left + ((wa.right - wa.left) - w).max(0) / 2;
             let py = wa.top + ((wa.bottom - wa.top) - h).max(0) / 2;
@@ -350,6 +368,9 @@ pub fn open_settings_at(settings: Settings, initial_tab: Option<SettingsTab>, cb
                     brain_note: String::new(),
                     speech_note: String::new(),
                     notes_msg: String::new(),
+                    local_note: String::new(),
+                    local_busy: false,
+                    local_installed: local_model::installed(),
                     recorder: ShortcutRecorder::default(),
                     tts_status: TtsStatus::default(),
                     speech_status: SpeechModelStatus::default(),
@@ -485,13 +506,13 @@ fn sync_child_controls(st: &SettingsUi) {
             let _ = ShowWindow(eh, if vis { SW_SHOW } else { SW_HIDE });
         };
         // Card 1 in BrainKeys starts at y=44
-        move_edit(st.model_edit, x + 98, 125, rw - 194, 22, is_brain);
-        move_edit(st.url_edit, x + 98, 157, rw - 258, 22, is_brain);
-        move_edit(st.brain_edit, x + 98, 189, rw - 194, 22, is_brain);
+        move_edit(st.model_edit, x + 98, 205, rw - 194, 22, is_brain);
+        move_edit(st.url_edit, x + 98, 501, rw - 258, 22, is_brain);
+        move_edit(st.brain_edit, x + 98, 533, rw - 194, 22, is_brain);
 
         // Card 2 in BrainKeys starts at y=230
-        move_edit(st.custom_env_edit, x + 132, 326, 200, 22, show_custom_env);
-        move_edit(st.key_edit, x + 16, 360, rw - 254, 24, is_brain);
+        move_edit(st.custom_env_edit, x + 132, 338, 200, 22, show_custom_env);
+        move_edit(st.key_edit, x + 16, 371, rw - 254, 24, is_brain);
 
         // VoiceShortcuts edits
         move_edit(st.stt_edit, x + 80, 141, rw - 174, 20, is_voice);
@@ -526,10 +547,10 @@ fn paint_settings(canvas: &Canvas, w: f32, h: f32) {
 
         let tabs = [
             (SettingsTab::General, "General"),
-            (SettingsTab::Safety, "Modes & Safety"),
-            (SettingsTab::BrainKeys, "Brain & Keys"),
+            (SettingsTab::Safety, "Safety"),
+            (SettingsTab::BrainKeys, "Models"),
             (SettingsTab::Privacy, "Privacy"),
-            (SettingsTab::Drawings, "Drawings & Buddy"),
+            (SettingsTab::Drawings, "Companion"),
             (SettingsTab::VoiceShortcuts, "Voice & Shortcuts"),
             (SettingsTab::NotesUpdates, "Notes & Updates"),
         ];
@@ -553,17 +574,17 @@ fn paint_settings(canvas: &Canvas, w: f32, h: f32) {
 
         match st.tab {
             SettingsTab::General => {
-                header(canvas, x, &mut y, "Appearance & Brain", dark);
+                header(canvas, x, &mut y, "General", dark);
                 row_button(canvas, x, y, rw, "Theme", &st.settings.theme, st.hovered == Some(SetHit::CycleTheme), dark, &mut st.hits, SetHit::CycleTheme);
                 y += 46.0;
-                row_switch(canvas, x, y, rw, "Start brain automatically", "Launches freefall serve on loopback with DPAPI keys", st.settings.auto_start_brain, dark, &mut st.hits, SetHit::ToggleAutoStart);
+                row_switch(canvas, x, y, rw, "Start brain automatically", "Starts the local brain with your model and keys", st.settings.auto_start_brain, dark, &mut st.hits, SetHit::ToggleAutoStart);
                 y += 58.0;
                 row_switch(canvas, x, y, rw, "Remember task context", "Keep recent tasks for follow-ups in this session", st.settings.memory_enabled, dark, &mut st.hits, SetHit::ToggleMemory);
                 y += 58.0;
-                row_switch(canvas, x, y, rw, "Check for updates daily", "Tells you when a newer signed MSI is out", st.settings.update_daily, dark, &mut st.hits, SetHit::ToggleUpdateDaily);
+                row_switch(canvas, x, y, rw, "Check for updates daily", "Tells you when a newer release is out; nothing downloads by itself", st.settings.update_daily, dark, &mut st.hits, SetHit::ToggleUpdateDaily);
             }
             SettingsTab::Safety => {
-                header(canvas, x, &mut y, "Safety & Modes", dark);
+                header(canvas, x, &mut y, "Safety", dark);
                 row_switch(canvas, x, y, rw, "Ask before sending, deleting, paying or passwords", "Everything else runs without asking", st.settings.confirm_risky, dark, &mut st.hits, SetHit::ToggleConfirmRisky);
                 y += 58.0;
                 row_button(canvas, x, y, rw, "Confirmation countdown", &format!("{} s (click to cycle)", st.settings.countdown_s), st.hovered == Some(SetHit::CycleCountdown), dark, &mut st.hits, SetHit::CycleCountdown);
@@ -574,17 +595,61 @@ fn paint_settings(canvas: &Canvas, w: f32, h: f32) {
                 canvas.draw_text("Emergency Stop: Esc twice (always active)", x + 12.0, y, rw - 24.0, 42.0, TypeStyle::Label, palette::INK2.resolve(dark), AlignH::Left, AlignV::Center, false);
             }
             SettingsTab::BrainKeys => {
-                header(canvas, x, &mut y, "Provider, Custom Model & DPAPI Keys", dark);
+                header(canvas, x, &mut y, "Models", dark);
+                let card = |cy: f32, ch: f32, lit: bool| {
+                    canvas.fill_round_rect(x, cy, rw, ch, radius::CARD, palette::SURFACE_SUNKEN.resolve(dark).with_alpha(0.65));
+                    let edge = if lit { palette::CANOPY.resolve(dark) } else { palette::HAIRLINE.resolve(dark) };
+                    canvas.stroke_round_rect(x, cy, rw, ch, radius::CARD, edge, if lit { 1.25 } else { 0.75 });
+                };
+                let chip = |px: f32, py: f32, pw: f32, label: &str, sel: bool, hov: bool| {
+                    let fill = if sel {
+                        palette::CANOPY_SOFT.resolve(dark)
+                    } else if hov {
+                        palette::SURFACE.resolve(dark)
+                    } else {
+                        palette::SURFACE.resolve(dark).with_alpha(0.75)
+                    };
+                    canvas.fill_round_rect(px, py, pw, 24.0, 6.0, fill);
+                    let edge = if sel { palette::CANOPY.resolve(dark) } else { palette::HAIRLINE.resolve(dark) };
+                    canvas.stroke_round_rect(px, py, pw, 24.0, 6.0, edge, if sel { 1.25 } else { 0.75 });
+                    canvas.draw_text(label, px + 4.0, py, pw - 8.0, 24.0, TypeStyle::Caption, palette::INK.resolve(dark), AlignH::Center, AlignV::Center, false);
+                };
 
-                // Card 1: Provider presets + editable Model spec + Custom Base URL + Brain URL (y=44..220)
-                canvas.fill_round_rect(x, 44.0, rw, 176.0, radius::CARD, palette::SURFACE_SUNKEN.resolve(dark).with_alpha(0.65));
-                canvas.stroke_round_rect(x, 44.0, rw, 176.0, radius::CARD, palette::HAIRLINE.resolve(dark), 0.75);
+                // Card 1: the open model on this PC (y=46..108)
+                let local_on = st.settings.provider == local_model::PROVIDER_SPEC;
+                card(46.0, 62.0, local_on);
+                canvas.draw_text("Run on this PC", x + 12.0, 52.0, 300.0, 20.0, TypeStyle::Headline, palette::INK.resolve(dark), AlignH::Left, AlignV::Center, false);
+                let (local_sub, local_col) = if st.local_note.is_empty() {
+                    (local_model::BLURB, palette::INK2.resolve(dark))
+                } else {
+                    (st.local_note.as_str(), palette::LANDED.resolve(dark))
+                };
+                canvas.draw_text(local_sub, x + 12.0, 73.0, rw - 190.0, 32.0, TypeStyle::Caption, local_col, AlignH::Left, AlignV::Top, true);
+                let local_btn = if st.local_busy {
+                    "Working…"
+                } else if local_on {
+                    "In use ✓"
+                } else if st.local_installed {
+                    "Use this model"
+                } else {
+                    "Install and use"
+                };
+                let local_hov = st.hovered == Some(SetHit::UseLocalModel);
+                if local_on || st.local_busy {
+                    paint_secondary_button(canvas, x + rw - 156.0, 63.0, 144.0, 28.0, local_btn, local_hov, dark);
+                } else {
+                    paint_primary_button(canvas, x + rw - 156.0, 63.0, 144.0, 28.0, local_btn, local_hov, dark);
+                }
+                st.hits.push(x + rw - 156.0, 63.0, 144.0, 28.0, SetHit::UseLocalModel);
 
+                // Card 2: a cloud model (y=116..238)
+                card(116.0, 122.0, false);
+                canvas.draw_text("Or a cloud model", x + 12.0, 122.0, 300.0, 18.0, TypeStyle::Caption, palette::INK2.resolve(dark), AlignH::Left, AlignV::Center, false);
                 let presets = [
-                    ("openrouter:google/gemini-3.1-flash-lite", "OpenRouter"),
+                    ("openrouter:anthropic/claude-haiku-5.5", "OpenRouter"),
                     ("openai:gpt-5.4", "OpenAI"),
                     ("anthropic:claude-sonnet-4-6", "Anthropic"),
-                    ("gemini:gemini-2.5-flash", "Gemini"),
+                    ("gemini:gemini-3.5-flash-lite", "Gemini"),
                     ("deepseek:deepseek-chat", "DeepSeek"),
                     ("vercel:anthropic/claude-sonnet-4", "Vercel AI"),
                     ("ollama:freefall-planner", "Ollama"),
@@ -596,62 +661,24 @@ fn paint_settings(canvas: &Canvas, w: f32, h: f32) {
                 let pw = (rw - 24.0 - 4.0 * 6.0) / 5.0;
                 for (i, (spec, lbl)) in presets.iter().enumerate() {
                     let px = x + 12.0 + (i % 5) as f32 * (pw + 6.0);
-                    let py = 54.0 + (i / 5) as f32 * 28.0;
+                    let py = 144.0 + (i / 5) as f32 * 28.0;
                     let (pv, _) = split_provider_spec(spec);
-                    let sel = cur_v == pv;
-                    let hov = st.hovered == Some(SetHit::SelectPreset((*spec).into()));
-                    let fill = if sel {
-                        palette::CANOPY_SOFT.resolve(dark)
-                    } else if hov {
-                        palette::SURFACE.resolve(dark)
-                    } else {
-                        palette::SURFACE.resolve(dark).with_alpha(0.75)
-                    };
-                    canvas.fill_round_rect(px, py, pw, 24.0, 6.0, fill);
-                    canvas.stroke_round_rect(
-                        px,
-                        py,
-                        pw,
-                        24.0,
-                        6.0,
-                        if sel { palette::CANOPY.resolve(dark) } else { palette::HAIRLINE.resolve(dark) },
-                        if sel { 1.25 } else { 0.75 },
-                    );
-                    canvas.draw_text(lbl, px + 4.0, py, pw - 8.0, 24.0, TypeStyle::Caption, palette::INK.resolve(dark), AlignH::Center, AlignV::Center, false);
+                    chip(px, py, pw, lbl, cur_v == pv, st.hovered == Some(SetHit::SelectPreset((*spec).into())));
                     st.hits.push(px, py, pw, 24.0, SetHit::SelectPreset((*spec).into()));
                 }
+                // The model itself (edit at y=205)
+                canvas.draw_text("Model", x + 12.0, 201.0, 82.0, 30.0, TypeStyle::Caption, palette::INK2.resolve(dark), AlignH::Left, AlignV::Center, false);
+                paint_edit_frame(canvas, x + 94.0, 202.0, rw - 186.0, 28.0, dark);
+                paint_primary_button(canvas, x + rw - 84.0, 203.0, 72.0, 26.0, "Apply", st.hovered == Some(SetHit::ApplyModelSpec), dark);
+                st.hits.push(x + rw - 84.0, 203.0, 72.0, 26.0, SetHit::ApplyModelSpec);
 
-                // Editable Model spec row (edit at x+98, y=125)
-                canvas.draw_text("Model spec", x + 12.0, 121.0, 82.0, 30.0, TypeStyle::Caption, palette::INK2.resolve(dark), AlignH::Left, AlignV::Center, false);
-                paint_edit_frame(canvas, x + 94.0, 122.0, rw - 186.0, 28.0, dark);
-                paint_primary_button(canvas, x + rw - 84.0, 123.0, 72.0, 26.0, "Apply", st.hovered == Some(SetHit::ApplyModelSpec), dark);
-                st.hits.push(x + rw - 84.0, 123.0, 72.0, 26.0, SetHit::ApplyModelSpec);
-
-                // Editable Custom Base URL row (edit at x+98, y=157)
-                let uv = url_vendor_for_ui(&st.settings.provider, &st.selected_vendor);
-                let _ = uv;
-                canvas.draw_text("Base URL", x + 12.0, 153.0, 82.0, 30.0, TypeStyle::Caption, palette::INK2.resolve(dark), AlignH::Left, AlignV::Center, false);
-                paint_edit_frame(canvas, x + 94.0, 154.0, rw - 250.0, 28.0, dark);
-                paint_secondary_button(canvas, x + rw - 148.0, 155.0, 72.0, 26.0, "Save URL", st.hovered == Some(SetHit::SaveBaseUrl), dark);
-                st.hits.push(x + rw - 148.0, 155.0, 72.0, 26.0, SetHit::SaveBaseUrl);
-                paint_secondary_button(canvas, x + rw - 70.0, 155.0, 58.0, 26.0, "Reset", st.hovered == Some(SetHit::ResetBaseUrl), dark);
-                st.hits.push(x + rw - 70.0, 155.0, 58.0, 26.0, SetHit::ResetBaseUrl);
-
-                // Editable Brain URL row (edit at x+98, y=189)
-                canvas.draw_text("Brain WS", x + 12.0, 185.0, 82.0, 30.0, TypeStyle::Caption, palette::INK2.resolve(dark), AlignH::Left, AlignV::Center, false);
-                paint_edit_frame(canvas, x + 94.0, 186.0, rw - 186.0, 28.0, dark);
-                paint_secondary_button(canvas, x + rw - 84.0, 187.0, 72.0, 26.0, "Connect", st.hovered == Some(SetHit::ApplyBrainUrl), dark);
-                st.hits.push(x + rw - 84.0, 187.0, 72.0, 26.0, SetHit::ApplyBrainUrl);
-
-                // Card 2: DPAPI Encrypted API Keys (all 8 vendors + Custom Env) (y=230..452)
-                canvas.fill_round_rect(x, 230.0, rw, 222.0, radius::CARD, palette::SURFACE_SUNKEN.resolve(dark).with_alpha(0.65));
-                canvas.stroke_round_rect(x, 230.0, rw, 222.0, radius::CARD, palette::HAIRLINE.resolve(dark), 0.75);
-
+                // Card 3: API keys (y=246..458)
+                card(246.0, 212.0, false);
                 let ks = KeyStore::default_store();
                 canvas.draw_text(
-                    "DPAPI encrypted key store (all vendors + custom env var):",
+                    "API keys. Encrypted on this PC and handed only to the brain Freefall starts here.",
                     x + 12.0,
-                    238.0,
+                    254.0,
                     rw - 24.0,
                     18.0,
                     TypeStyle::Caption,
@@ -660,15 +687,12 @@ fn paint_settings(canvas: &Canvas, w: f32, h: f32) {
                     AlignV::Center,
                     false,
                 );
-
                 let mut vendors: Vec<(&str, &str)> = KEY_ENVS.iter().map(|(v, _, _)| (*v, *v)).collect();
-                vendors.push((CUSTOM_VENDOR_ID, "+ Custom Env"));
+                vendors.push((CUSTOM_VENDOR_ID, "+ other"));
                 let kw = (rw - 24.0 - 4.0 * 6.0) / 5.0;
                 for (i, (vid, lbl)) in vendors.iter().enumerate() {
                     let kx = x + 12.0 + (i % 5) as f32 * (kw + 6.0);
-                    let ky = 260.0 + (i / 5) as f32 * 28.0;
-                    let sel = st.selected_vendor == *vid;
-                    let hov = st.hovered == Some(SetHit::SelectVendor((*vid).into()));
+                    let ky = 276.0 + (i / 5) as f32 * 28.0;
                     let tag = if *vid == CUSTOM_VENDOR_ID {
                         ""
                     } else {
@@ -678,38 +702,21 @@ fn paint_settings(canvas: &Canvas, w: f32, h: f32) {
                             _ => "",
                         }
                     };
-                    let fill = if sel {
-                        palette::CANOPY_SOFT.resolve(dark)
-                    } else if hov {
-                        palette::SURFACE.resolve(dark)
-                    } else {
-                        palette::SURFACE.resolve(dark).with_alpha(0.75)
-                    };
-                    canvas.fill_round_rect(kx, ky, kw, 24.0, 6.0, fill);
-                    canvas.stroke_round_rect(
-                        kx,
-                        ky,
-                        kw,
-                        24.0,
-                        6.0,
-                        if sel { palette::CANOPY.resolve(dark) } else { palette::HAIRLINE.resolve(dark) },
-                        if sel { 1.25 } else { 0.75 },
-                    );
                     let short = if *vid == "openai-compatible" { "compatible" } else { lbl };
-                    canvas.draw_text(&format!("{short}{tag}"), kx + 4.0, ky, kw - 8.0, 24.0, TypeStyle::Caption, palette::INK.resolve(dark), AlignH::Center, AlignV::Center, false);
+                    chip(kx, ky, kw, &format!("{short}{tag}"), st.selected_vendor == *vid, st.hovered == Some(SetHit::SelectVendor((*vid).into())));
                     st.hits.push(kx, ky, kw, 24.0, SetHit::SelectVendor((*vid).into()));
                 }
 
                 if st.selected_vendor == CUSTOM_VENDOR_ID {
-                    canvas.draw_text("Custom env var:", x + 12.0, 323.0, 114.0, 28.0, TypeStyle::Caption, palette::INK.resolve(dark), AlignH::Left, AlignV::Center, false);
-                    paint_edit_frame(canvas, x + 128.0, 323.0, 208.0, 28.0, dark);
+                    canvas.draw_text("Variable name:", x + 12.0, 335.0, 114.0, 28.0, TypeStyle::Caption, palette::INK.resolve(dark), AlignH::Left, AlignV::Center, false);
+                    paint_edit_frame(canvas, x + 128.0, 335.0, 208.0, 28.0, dark);
                     let custom_list = ks.list_custom_entries();
                     if !custom_list.is_empty() {
                         let names: Vec<String> = custom_list.into_iter().map(|(_, e)| e).collect();
                         canvas.draw_text(
                             &format!("Saved: {}", names.join(", ")),
                             x + 344.0,
-                            323.0,
+                            335.0,
                             rw - 356.0,
                             28.0,
                             TypeStyle::Caption,
@@ -722,47 +729,57 @@ fn paint_settings(canvas: &Canvas, w: f32, h: f32) {
                 } else {
                     let env_lbl = vendor_env_name(&st.selected_vendor).unwrap_or_default();
                     let status_txt = match ks.source(&st.selected_vendor) {
-                        Some("app") => format!("{env_lbl}: saved in Windows DPAPI vault"),
-                        Some("env") => format!("{env_lbl}: active from Windows environment"),
-                        _ => format!("{env_lbl}: not set yet"),
+                        Some("app") => format!("{}: saved, encrypted on this PC", st.selected_vendor),
+                        Some("env") => format!("{}: taken from the Windows environment ({env_lbl})", st.selected_vendor),
+                        _ => format!("{}: no key yet", st.selected_vendor),
                     };
                     let col = if ks.has(&st.selected_vendor) {
                         palette::LANDED.resolve(dark)
                     } else {
                         palette::INK2.resolve(dark)
                     };
-                    canvas.draw_text(&status_txt, x + 12.0, 324.0, rw - 24.0, 24.0, TypeStyle::Caption, col, AlignH::Left, AlignV::Center, false);
+                    canvas.draw_text(&status_txt, x + 12.0, 336.0, rw - 24.0, 24.0, TypeStyle::Caption, col, AlignH::Left, AlignV::Center, false);
                 }
 
-                // API Key input row (edit at x+16, y=360, width rw-254)
-                paint_edit_frame(canvas, x + 12.0, 357.0, rw - 246.0, 30.0, dark);
+                // Key input row (edit at y=371)
+                paint_edit_frame(canvas, x + 12.0, 368.0, rw - 246.0, 30.0, dark);
                 let eye_lbl = if st.show_key { "Hide" } else { "Show" };
-                paint_secondary_button(canvas, x + rw - 226.0, 358.0, 56.0, 28.0, eye_lbl, st.hovered == Some(SetHit::ToggleShowKey), dark);
-                st.hits.push(x + rw - 226.0, 358.0, 56.0, 28.0, SetHit::ToggleShowKey);
-                paint_primary_button(canvas, x + rw - 164.0, 358.0, 74.0, 28.0, "Save Key", st.hovered == Some(SetHit::SaveKey), dark);
-                st.hits.push(x + rw - 164.0, 358.0, 74.0, 28.0, SetHit::SaveKey);
-                paint_secondary_button(canvas, x + rw - 84.0, 358.0, 72.0, 28.0, "Remove", st.hovered == Some(SetHit::RemoveKey), dark);
-                st.hits.push(x + rw - 84.0, 358.0, 72.0, 28.0, SetHit::RemoveKey);
+                paint_secondary_button(canvas, x + rw - 226.0, 369.0, 56.0, 28.0, eye_lbl, st.hovered == Some(SetHit::ToggleShowKey), dark);
+                st.hits.push(x + rw - 226.0, 369.0, 56.0, 28.0, SetHit::ToggleShowKey);
+                paint_primary_button(canvas, x + rw - 164.0, 369.0, 74.0, 28.0, "Save key", st.hovered == Some(SetHit::SaveKey), dark);
+                st.hits.push(x + rw - 164.0, 369.0, 74.0, 28.0, SetHit::SaveKey);
+                paint_secondary_button(canvas, x + rw - 84.0, 369.0, 72.0, 28.0, "Remove", st.hovered == Some(SetHit::RemoveKey), dark);
+                st.hits.push(x + rw - 84.0, 369.0, 72.0, 28.0, SetHit::RemoveKey);
 
-                let tip = format!(
-                    "Active URL vendor: {uv}. Tip: pick 'Custom URL' + set Model spec & Base URL, then save key."
-                );
                 let note_msg = if !st.key_note.is_empty() {
                     st.key_note.clone()
                 } else if !st.brain_note.is_empty() {
                     st.brain_note.clone()
                 } else {
-                    tip
+                    "Pick a provider above, paste its key, then Save key. A tick marks the providers that have one.".to_string()
                 };
-                canvas.draw_text(&note_msg, x + 12.0, 396.0, rw - 24.0, 44.0, TypeStyle::Caption, palette::INK2.resolve(dark), AlignH::Left, AlignV::Top, true);
+                canvas.draw_text(&note_msg, x + 12.0, 406.0, rw - 24.0, 44.0, TypeStyle::Caption, palette::INK2.resolve(dark), AlignH::Left, AlignV::Top, true);
 
-                // Row 3: Codex / Claude CLIs
-                paint_secondary_button(canvas, x, 464.0, 196.0, 28.0, "Detect Codex / Claude CLIs", st.hovered == Some(SetHit::RefreshClis), dark);
-                st.hits.push(x, 464.0, 196.0, 28.0, SetHit::RefreshClis);
-                paint_secondary_button(canvas, x + 206.0, 464.0, 168.0, 28.0, "Use ChatGPT Plan (Codex)", st.hovered == Some(SetHit::UseChatGptPlan), dark);
-                st.hits.push(x + 206.0, 464.0, 168.0, 28.0, SetHit::UseChatGptPlan);
+                // Advanced (y=468..)
+                canvas.draw_text("Advanced", x, 468.0, 200.0, 18.0, TypeStyle::Caption, palette::INK3.resolve(dark), AlignH::Left, AlignV::Center, false);
+                card(490.0, 72.0, false);
+                canvas.draw_text("Base URL", x + 12.0, 497.0, 82.0, 30.0, TypeStyle::Caption, palette::INK2.resolve(dark), AlignH::Left, AlignV::Center, false);
+                paint_edit_frame(canvas, x + 94.0, 498.0, rw - 250.0, 28.0, dark);
+                paint_secondary_button(canvas, x + rw - 148.0, 499.0, 72.0, 26.0, "Save URL", st.hovered == Some(SetHit::SaveBaseUrl), dark);
+                st.hits.push(x + rw - 148.0, 499.0, 72.0, 26.0, SetHit::SaveBaseUrl);
+                paint_secondary_button(canvas, x + rw - 70.0, 499.0, 58.0, 26.0, "Reset", st.hovered == Some(SetHit::ResetBaseUrl), dark);
+                st.hits.push(x + rw - 70.0, 499.0, 58.0, 26.0, SetHit::ResetBaseUrl);
+                canvas.draw_text("Brain URL", x + 12.0, 529.0, 82.0, 30.0, TypeStyle::Caption, palette::INK2.resolve(dark), AlignH::Left, AlignV::Center, false);
+                paint_edit_frame(canvas, x + 94.0, 530.0, rw - 186.0, 28.0, dark);
+                paint_secondary_button(canvas, x + rw - 84.0, 531.0, 72.0, 26.0, "Connect", st.hovered == Some(SetHit::ApplyBrainUrl), dark);
+                st.hits.push(x + rw - 84.0, 531.0, 72.0, 26.0, SetHit::ApplyBrainUrl);
+
+                paint_secondary_button(canvas, x, 574.0, 196.0, 28.0, "Detect Codex / Claude CLIs", st.hovered == Some(SetHit::RefreshClis), dark);
+                st.hits.push(x, 574.0, 196.0, 28.0, SetHit::RefreshClis);
+                paint_secondary_button(canvas, x + 206.0, 574.0, 168.0, 28.0, "Use ChatGPT Plan (Codex)", st.hovered == Some(SetHit::UseChatGptPlan), dark);
+                st.hits.push(x + 206.0, 574.0, 168.0, 28.0, SetHit::UseChatGptPlan);
                 for (i, line) in st.cli_summary.iter().take(3).enumerate() {
-                    canvas.draw_text(line, x, 500.0 + i as f32 * 18.0, rw, 18.0, TypeStyle::Caption, palette::INK2.resolve(dark), AlignH::Left, AlignV::Center, false);
+                    canvas.draw_text(line, x, 608.0 + i as f32 * 18.0, rw, 18.0, TypeStyle::Caption, palette::INK2.resolve(dark), AlignH::Left, AlignV::Center, false);
                 }
             }
             SettingsTab::Privacy => {
@@ -797,8 +814,8 @@ fn paint_settings(canvas: &Canvas, w: f32, h: f32) {
                 );
             }
             SettingsTab::Drawings => {
-                header(canvas, x, &mut y, "Drawings & Companion Drop", dark);
-                row_switch(canvas, x, y, rw, "Show companion Drop", "Floating indicator that follows actions", st.settings.show_buddy, dark, &mut st.hits, SetHit::ToggleShowBuddy);
+                header(canvas, x, &mut y, "Companion and drawings", dark);
+                row_switch(canvas, x, y, rw, "Show the companion", "Floating indicator that follows actions", st.settings.show_buddy, dark, &mut st.hits, SetHit::ToggleShowBuddy);
                 y += 58.0;
                 row_switch(canvas, x, y, rw, "Follow my cursor", "Rests beside your pointer when idle", st.settings.follow_cursor, dark, &mut st.hits, SetHit::ToggleFollowCursor);
                 y += 58.0;
@@ -807,7 +824,7 @@ fn paint_settings(canvas: &Canvas, w: f32, h: f32) {
                 row_switch(canvas, x, y, rw, "Let the model see its drawings", "Includes the overlay in frames so it can verify marks", st.settings.let_model_see_freefall, dark, &mut st.hits, SetHit::ToggleSeeFreefall);
                 y += 62.0;
 
-                canvas.draw_text("Buddy glide speed", x, y, 160.0, 20.0, TypeStyle::Label, palette::INK.resolve(dark), AlignH::Left, AlignV::Center, false);
+                canvas.draw_text("Companion speed", x, y, 160.0, 20.0, TypeStyle::Label, palette::INK.resolve(dark), AlignH::Left, AlignV::Center, false);
                 y += 26.0;
                 for (i, sp) in ["slow", "normal", "fast"].iter().enumerate() {
                     let sx = x + i as f32 * 96.0;
@@ -818,13 +835,13 @@ fn paint_settings(canvas: &Canvas, w: f32, h: f32) {
                 }
             }
             SettingsTab::VoiceShortcuts => {
-                header(canvas, x, &mut y, "Voice, Whisper STT & Edge-TTS", dark);
+                header(canvas, x, &mut y, "Voice and shortcuts", dark);
                 let ks = KeyStore::default_store();
 
                 // Card 1: Whisper & Speech-to-Text (y = 46..218)
                 canvas.fill_round_rect(x, 46.0, rw, 172.0, radius::CARD, palette::SURFACE_SUNKEN.resolve(dark).with_alpha(0.65));
                 canvas.stroke_round_rect(x, 46.0, rw, 172.0, radius::CARD, palette::HAIRLINE.resolve(dark), 0.75);
-                canvas.draw_text("Speech-to-Text (Push-to-Talk & Live)", x + 12.0, 52.0, 290.0, 20.0, TypeStyle::Headline, palette::INK.resolve(dark), AlignH::Left, AlignV::Center, false);
+                canvas.draw_text("Speech to text", x + 12.0, 52.0, 290.0, 20.0, TypeStyle::Headline, palette::INK.resolve(dark), AlignH::Left, AlignV::Center, false);
 
                 let stt_vendor = split_provider_spec(&st.settings.stt).0;
                 let key_vendor = match stt_vendor {
@@ -879,13 +896,13 @@ fn paint_settings(canvas: &Canvas, w: f32, h: f32) {
                     st.hits.push(px, py, pw, 24.0, SetHit::SelectSttPreset((*spec).into()));
                 }
 
-                canvas.draw_text("STT spec", x + 12.0, 138.0, 62.0, 26.0, TypeStyle::Caption, palette::INK2.resolve(dark), AlignH::Left, AlignV::Center, false);
+                canvas.draw_text("Model", x + 12.0, 138.0, 62.0, 26.0, TypeStyle::Caption, palette::INK2.resolve(dark), AlignH::Left, AlignV::Center, false);
                 paint_edit_frame(canvas, x + 76.0, 138.0, rw - 166.0, 26.0, dark);
                 paint_primary_button(canvas, x + rw - 82.0, 138.0, 70.0, 26.0, "Apply", st.hovered == Some(SetHit::ApplySttSpec), dark);
                 st.hits.push(x + rw - 82.0, 138.0, 70.0, 26.0, SetHit::ApplySttSpec);
 
                 canvas.draw_text("Lang:", x + 12.0, 173.0, 40.0, 24.0, TypeStyle::Caption, palette::INK2.resolve(dark), AlignH::Left, AlignV::Center, false);
-                let langs = [("", "Auto", 52.0_f32), ("en", "English", 62.0_f32), ("hi", "Hindi / Mix", 78.0_f32)];
+                let langs = [("", "Auto", 52.0_f32), ("en", "English", 62.0_f32), ("zh", "中文", 62.0_f32)];
                 let mut lx = x + 54.0;
                 for (code, lbl, lw) in langs {
                     let active = st.settings.stt_language == code;
@@ -902,7 +919,7 @@ fn paint_settings(canvas: &Canvas, w: f32, h: f32) {
                     st.hits.push(x + rw - 130.0, 173.0, 118.0, 24.0, SetHit::InstallSpeechModel);
                 } else {
                     let stt_hint = match stt_vendor {
-                        "groq" if has_key => "Groq Whisper Turbo ready (Hindi + English)",
+                        "groq" if has_key => "Groq Whisper Turbo ready",
                         "groq" => "Click 'Add Groq Key…' or switch to Free Google STT",
                         "google-free" | "viraj" => "Zero-key SpeechRecognition fallback active",
                         "whisper-local" => "Local server at 127.0.0.1:8178",
@@ -919,8 +936,8 @@ fn paint_settings(canvas: &Canvas, w: f32, h: f32) {
                 // Card 2: Spoken Replies & Viraj Neural TTS (y = 226..442)
                 canvas.fill_round_rect(x, 226.0, rw, 216.0, radius::CARD, palette::SURFACE_SUNKEN.resolve(dark).with_alpha(0.65));
                 canvas.stroke_round_rect(x, 226.0, rw, 216.0, radius::CARD, palette::HAIRLINE.resolve(dark), 0.75);
-                canvas.draw_text("Spoken replies (Viraj Neural TTS)", x + 12.0, 231.0, 260.0, 18.0, TypeStyle::Headline, palette::INK.resolve(dark), AlignH::Left, AlignV::Center, false);
-                canvas.draw_text("Free Edge neural voices via Viraj TTS — zero terminal setup", x + 12.0, 248.0, 300.0, 15.0, TypeStyle::Caption, palette::INK2.resolve(dark), AlignH::Left, AlignV::Center, false);
+                canvas.draw_text("Spoken replies", x + 12.0, 231.0, 260.0, 18.0, TypeStyle::Headline, palette::INK.resolve(dark), AlignH::Left, AlignV::Center, false);
+                canvas.draw_text("Off by default. Answers are always written on screen too.", x + 12.0, 248.0, 300.0, 15.0, TypeStyle::Caption, palette::INK2.resolve(dark), AlignH::Left, AlignV::Center, false);
 
                 let tts_setup_lbl = if st.tts_status.edge_tts { "Edge-TTS Ready ✓" } else { "Setup Edge-TTS" };
                 paint_secondary_button(canvas, x + rw - 188.0, 234.0, 130.0, 24.0, tts_setup_lbl, st.hovered == Some(SetHit::SetupTts), dark);
@@ -929,9 +946,9 @@ fn paint_settings(canvas: &Canvas, w: f32, h: f32) {
                 st.hits.push(sw[0], sw[1], sw[2], sw[3], SetHit::ToggleVoiceOn);
 
                 let engines = [
-                    ("edge", "Viraj Edge-TTS (Free)"),
-                    ("viraj-server", "Viraj Studio (:5050)"),
-                    ("system", "Windows Offline"),
+                    ("edge", "Edge neural voices"),
+                    ("viraj-server", "Local TTS server"),
+                    ("system", "Windows built-in"),
                 ];
                 for (i, (eid, lbl)) in engines.iter().enumerate() {
                     let ex = x + 12.0 + i as f32 * (pw + 6.0);
@@ -946,10 +963,10 @@ fn paint_settings(canvas: &Canvas, w: f32, h: f32) {
                 let voices = [
                     ("en-US-ChristopherNeural", "EN Christopher (US)"),
                     ("en-US-AriaNeural", "EN Aria (US)"),
-                    ("en-IN-PrabhatNeural", "IN Prabhat (EN-IN)"),
-                    ("en-IN-NeerjaNeural", "IN Neerja (EN-IN)"),
-                    ("hi-IN-MadhurNeural", "HI Madhur (Hindi)"),
-                    ("hi-IN-SwaraNeural", "HI Swara (Hindi)"),
+                    ("en-GB-SoniaNeural", "EN Sonia (UK)"),
+                    ("zh-TW-HsiaoChenNeural", "中文 曉臻 (台灣)"),
+                    ("zh-TW-YunJheNeural", "中文 雲哲 (台灣)"),
+                    ("zh-CN-XiaoxiaoNeural", "中文 曉曉"),
                 ];
                 for (i, (vid, lbl)) in voices.iter().enumerate() {
                     let vx = x + 12.0 + (i % 3) as f32 * (pw + 6.0);
@@ -999,7 +1016,7 @@ fn paint_settings(canvas: &Canvas, w: f32, h: f32) {
                 // Shortcuts (y = 450..566)
                 let r1 = ShortcutRecorder::paint_row(canvas, x, 450.0, rw, "Open Freefall", &st.settings.open_hotkey, st.recorder.recording_open, dark);
                 st.hits.push(r1[0], r1[1], r1[2], r1[3], SetHit::RecordOpenHotkey);
-                let r2 = ShortcutRecorder::paint_row(canvas, x, 494.0, rw, "Push to talk", &st.settings.talk_hotkey, st.recorder.recording_talk, dark);
+                let r2 = ShortcutRecorder::paint_row(canvas, x, 494.0, rw, "Hold to talk", &st.settings.talk_hotkey, st.recorder.recording_talk, dark);
                 st.hits.push(r2[0], r2[1], r2[2], r2[3], SetHit::RecordTalkHotkey);
                 paint_secondary_button(canvas, x, 540.0, 130.0, 26.0, "Restore Defaults", st.hovered == Some(SetHit::ResetHotkeys), dark);
                 st.hits.push(x, 540.0, 130.0, 26.0, SetHit::ResetHotkeys);
@@ -1008,12 +1025,12 @@ fn paint_settings(canvas: &Canvas, w: f32, h: f32) {
                 }
             }
             SettingsTab::NotesUpdates => {
-                header(canvas, x, &mut y, "Per-app Notes & Updates", dark);
+                header(canvas, x, &mut y, "Notes and updates", dark);
 
                 // Card 1: Per-app notes (y=46..336)
                 canvas.fill_round_rect(x, y, rw, 290.0, radius::CARD, palette::SURFACE_SUNKEN.resolve(dark).with_alpha(0.65));
                 canvas.stroke_round_rect(x, y, rw, 290.0, radius::CARD, palette::HAIRLINE.resolve(dark), 0.75);
-                canvas.draw_text("App-specific instructions (~/.freefall/app-notes.json)", x + 12.0, y + 10.0, rw - 24.0, 20.0, TypeStyle::Headline, palette::INK.resolve(dark), AlignH::Left, AlignV::Center, false);
+                canvas.draw_text("Notes for one app", x + 12.0, y + 10.0, rw - 24.0, 20.0, TypeStyle::Headline, palette::INK.resolve(dark), AlignH::Left, AlignV::Center, false);
 
                 // Captions & input fields cleanly placed above saved notes
                 canvas.draw_text("App exe", x + 12.0, 78.0, 146.0, 16.0, TypeStyle::Caption, palette::INK2.resolve(dark), AlignH::Left, AlignV::Center, false);
@@ -1218,6 +1235,9 @@ extern "system" fn settings_wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam
                     match h.clone() {
                         SetHit::Tab(t) => {
                             s.tab = t;
+                            if t == SettingsTab::BrainKeys {
+                                s.local_installed = local_model::installed();
+                            }
                             if t == SettingsTab::VoiceShortcuts {
                                 refresh_voice_statuses_async(s.hwnd);
                             }
@@ -1252,8 +1272,32 @@ extern "system" fn settings_wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam
                                 s.settings.drive_consent = false;
                             }
                         }
+                        SetHit::UseLocalModel => {
+                            if s.local_busy {
+                                notify = false;
+                            } else if local_model::installed() {
+                                s.settings.provider = local_model::PROVIDER_SPEC.into();
+                                s.settings.decider = local_model::decider_for(local_model::PROVIDER_SPEC, false);
+                                s.selected_vendor = vendor_for_provider(&s.settings.provider);
+                                populate_brain_fields(s);
+                                resync = true;
+                                s.local_installed = true;
+                                s.local_note = "Now running on this PC.".into();
+                            } else {
+                                s.local_busy = true;
+                                s.local_note = "Starting…".into();
+                                notify = false;
+                                let raw = s.hwnd.0 as isize;
+                                std::thread::spawn(move || match local_model::install(&|m| post_local(raw, m, None)) {
+                                    Ok(()) => post_local(raw, "Installed. Now running on this PC.".into(), Some(true)),
+                                    Err(e) => post_local(raw, e, Some(false)),
+                                });
+                            }
+                        }
                         SetHit::SelectPreset(spec) => {
                             s.settings.provider = spec.clone();
+                            s.settings.decider = local_model::decider_for(&spec, KeyStore::default_store().has("openai"));
+                            s.local_note.clear();
                             s.selected_vendor = vendor_for_provider(&spec);
                             populate_brain_fields(s);
                             resync = true;
@@ -1266,6 +1310,7 @@ extern "system" fn settings_wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam
                                 notify = false;
                             } else {
                                 s.settings.provider = spec.clone();
+                                s.settings.decider = local_model::decider_for(&spec, KeyStore::default_store().has("openai"));
                                 let v = vendor_for_provider(&spec);
                                 if s.selected_vendor != CUSTOM_VENDOR_ID {
                                     s.selected_vendor = v;
@@ -1592,6 +1637,46 @@ extern "system" fn settings_wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam
                 }
                 unsafe { let _ = InvalidateRect(Some(hwnd), None, false); }
             }
+            LRESULT(0)
+        }
+        WM_LOCAL_MODEL => {
+            let msgs = PENDING_LOCAL.lock().map(|mut g| std::mem::take(&mut *g)).unwrap_or_default();
+            let notify = SET.with(|c| {
+                let mut b = c.borrow_mut();
+                let Some(ref mut s) = *b else {
+                    return None;
+                };
+                let mut changed = false;
+                for (text, done) in msgs {
+                    s.local_note = text;
+                    if let Some(ok) = done {
+                        s.local_busy = false;
+                        s.local_installed = local_model::installed();
+                        if ok {
+                            s.settings.provider = local_model::PROVIDER_SPEC.into();
+                            s.settings.decider = local_model::decider_for(local_model::PROVIDER_SPEC, false);
+                            s.selected_vendor = vendor_for_provider(&s.settings.provider);
+                            populate_brain_fields(s);
+                            changed = true;
+                        }
+                    }
+                }
+                if changed {
+                    let snap = s.settings.clone();
+                    s.cb.take().map(|c| (c, snap))
+                } else {
+                    None
+                }
+            });
+            if let Some((mut cbs, snap)) = notify {
+                (cbs.on_changed)(snap);
+                SET.with(|c| {
+                    if let Some(ref mut s) = *c.borrow_mut() {
+                        s.cb = Some(cbs);
+                    }
+                });
+            }
+            unsafe { let _ = InvalidateRect(Some(hwnd), None, false); }
             LRESULT(0)
         }
         WM_TTS_ASYNC_DONE => {

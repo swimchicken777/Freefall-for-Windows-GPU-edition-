@@ -25,6 +25,7 @@ pub mod owner;
 pub mod popover;
 pub mod self_test;
 pub mod session_bridge;
+mod local_model;
 pub mod settings;
 pub mod share;
 pub mod shortcut_recorder;

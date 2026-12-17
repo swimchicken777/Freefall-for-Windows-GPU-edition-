@@ -1,0 +1,212 @@
+//! One-click local model: an open vision model that runs on this PC's GPU
+//! through Ollama, so no screen ever leaves the machine.
+//!
+//! The button in Settings calls [`install`] on a worker thread. It installs
+//! Ollama when it is missing (winget), downloads the model, and registers it
+//! under the name the brain is then pointed at.
+
+use std::io::Read;
+use std::os::windows::process::CommandExt;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+
+/// The open model that is downloaded.
+pub const BASE_MODEL: &str = "qwen3-vl:8b-instruct";
+/// The name it is registered under, with a context window large enough for
+/// a screenshot plus the element list.
+pub const MODEL_NAME: &str = "freefall-planner";
+/// What the planner is set to once it is installed.
+pub const PROVIDER_SPEC: &str = "ollama:freefall-planner";
+/// A short description for the button's card.
+pub const BLURB: &str = "Qwen3-VL 8B, an open model, on this PC's GPU through Ollama. About 6 GB. Nothing leaves this PC.";
+
+const NO_WINDOW: u32 = 0x0800_0000;
+const MODELFILE: &str = "FROM qwen3-vl:8b-instruct\nPARAMETER num_ctx 8192\n";
+
+/// The decision model that goes with a planner: a local planner decides
+/// locally too; a cloud planner uses the upstream default when its key is
+/// there, and otherwise answers its own decisions.
+pub fn decider_for(provider_spec: &str, has_openai_key: bool) -> String {
+    let vendor = provider_spec.split(':').next().unwrap_or("");
+    if matches!(vendor, "ollama" | "lmstudio" | "fake") || !has_openai_key {
+        format!("structured:{provider_spec}")
+    } else {
+        "openai:gpt-6-luna".to_string()
+    }
+}
+
+pub fn ollama_exe() -> Option<PathBuf> {
+    if let Some(paths) = std::env::var_os("PATH") {
+        for dir in std::env::split_paths(&paths) {
+            let p = dir.join("ollama.exe");
+            if p.is_file() {
+                return Some(p);
+            }
+        }
+    }
+    let p = PathBuf::from(std::env::var_os("LOCALAPPDATA")?).join("Programs").join("Ollama").join("ollama.exe");
+    p.is_file().then_some(p)
+}
+
+/// Whether the model is already on this PC, asked from Ollama itself (its
+/// list is the only place that names models registered locally).
+pub fn installed() -> bool {
+    let Some(exe) = ollama_exe() else {
+        return false;
+    };
+    Command::new(exe)
+        .arg("list")
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .creation_flags(NO_WINDOW)
+        .output()
+        .is_ok_and(|o| {
+            String::from_utf8_lossy(&o.stdout)
+                .lines()
+                .any(|l| l.split_whitespace().next().is_some_and(|name| name == MODEL_NAME || name.starts_with("freefall-planner:")))
+        })
+}
+/// The last "NN%" in a piece of progress output.
+fn percent(text: &str) -> Option<String> {
+    let end = text.rfind('%')?;
+    let digits: String = text[..end].chars().rev().take_while(|c| c.is_ascii_digit()).collect();
+    if digits.is_empty() {
+        return None;
+    }
+    Some(format!("{}%", digits.chars().rev().collect::<String>()))
+}
+
+/// Run one Ollama command without a console window, reporting download
+/// progress. Ollama draws its progress with terminal control codes; those are
+/// cut out and only the percentage is passed on.
+fn run(exe: &Path, args: &[&str], progress: &dyn Fn(String)) -> Result<(), String> {
+    let mut child = Command::new(exe)
+        .args(args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .creation_flags(NO_WINDOW)
+        .spawn()
+        .map_err(|e| format!("could not start Ollama: {e}"))?;
+    let mut err = child.stderr.take().ok_or("no output from Ollama")?;
+    let (mut buf, mut piece, mut in_code) = ([0u8; 4096], Vec::<u8>::new(), false);
+    let (mut last_pct, mut last_text) = (String::new(), String::new());
+    let mut flush = |piece: &mut Vec<u8>| {
+        let text = String::from_utf8_lossy(piece).trim().to_string();
+        piece.clear();
+        if text.is_empty() {
+            return;
+        }
+        match percent(&text) {
+            Some(p) if p != last_pct => {
+                progress(format!("Downloading the model: {p}"));
+                last_pct = p;
+            }
+            Some(_) => {}
+            None => last_text = text,
+        }
+    };
+    loop {
+        let n = err.read(&mut buf).unwrap_or(0);
+        if n == 0 {
+            break;
+        }
+        for &b in &buf[..n] {
+            if in_code {
+                // A control code ends at its first letter.
+                if b.is_ascii_alphabetic() {
+                    in_code = false;
+                }
+            } else if b == 0x1B {
+                flush(&mut piece);
+                in_code = true;
+            } else if b == b'\r' || b == b'\n' {
+                flush(&mut piece);
+            } else {
+                piece.push(b);
+            }
+        }
+    }
+    flush(&mut piece);
+    let status = child.wait().map_err(|e| e.to_string())?;
+    if status.success() {
+        Ok(())
+    } else if last_text.is_empty() {
+        Err(format!("ollama {} failed", args.join(" ")))
+    } else {
+        Err(last_text)
+    }
+}
+
+/// Install everything the local model needs. Blocking: call it off the UI
+/// thread. `progress` gets short lines to show next to the button.
+pub fn install(progress: &dyn Fn(String)) -> Result<(), String> {
+    let exe = match ollama_exe() {
+        Some(e) => e,
+        None => {
+            progress("Installing Ollama…".into());
+            let _ = Command::new("winget")
+                .args(["install", "-e", "--id", "Ollama.Ollama", "--silent", "--accept-package-agreements", "--accept-source-agreements"])
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .creation_flags(NO_WINDOW)
+                .status();
+            ollama_exe().ok_or(
+                "Ollama could not be installed automatically. Get it from ollama.com/download, then press the button again.",
+            )?
+        }
+    };
+    progress("Downloading the model…".into());
+    let pull = ["pull", BASE_MODEL];
+    if let Err(first) = run(&exe, &pull, progress) {
+        // Most often Ollama is installed but not running: start it and try once more.
+        let _ = Command::new(&exe)
+            .arg("serve")
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .creation_flags(NO_WINDOW)
+            .spawn();
+        std::thread::sleep(std::time::Duration::from_secs(4));
+        run(&exe, &pull, progress).map_err(|e| format!("{e} (first try: {first})"))?;
+    }
+    progress("Preparing the model…".into());
+    let dir = std::env::temp_dir().join("freefall-local-model");
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let modelfile = dir.join("Modelfile");
+    std::fs::write(&modelfile, MODELFILE).map_err(|e| e.to_string())?;
+    let path = modelfile.to_string_lossy().to_string();
+    run(&exe, &["create", MODEL_NAME, "-f", &path], progress)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reads_the_last_percentage() {
+        assert_eq!(percent("pulling a0c1f7c1356e:  42% ▕███   ▏ 2.6 GB/6.2 GB").as_deref(), Some("42%"));
+        assert_eq!(percent("pulling manifest"), None);
+        assert_eq!(percent("10% then 100%").as_deref(), Some("100%"));
+    }
+
+    #[test]
+    fn a_local_planner_decides_locally() {
+        assert_eq!(decider_for("ollama:freefall-planner", true), "structured:ollama:freefall-planner");
+        assert_eq!(decider_for("openrouter:anthropic/claude-haiku-5.5", true), "openai:gpt-6-luna");
+        assert_eq!(
+            decider_for("openrouter:anthropic/claude-haiku-5.5", false),
+            "structured:openrouter:anthropic/claude-haiku-5.5"
+        );
+    }
+
+    /// Runs the real install against this PC's Ollama (downloads if missing).
+    #[test]
+    #[ignore]
+    fn installs_for_real() {
+        let r = install(&|m| eprintln!("progress: {m}"));
+        assert!(r.is_ok(), "{r:?}");
+        assert!(installed());
+    }
+}
