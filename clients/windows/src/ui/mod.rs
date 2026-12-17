@@ -495,6 +495,18 @@ fn handle_popover_event(ev: PopoverHostEvent) {
                         }
                         ctrl.state.live_detail = None;
                         ctrl.state.live = next;
+                        // The companion goes with the switch: listening while
+                        // Live is on, resting when it is off. Nothing on screen
+                        // showed whether Live was really on.
+                        {
+                            let mut ost = ctrl.overlay.state.borrow_mut();
+                            let now = ost.now_s();
+                            if next {
+                                ost.buddy.set_state(BuddyState::Listening, Some("Listening".into()), now);
+                            } else {
+                                ost.buddy.set_state(BuddyState::Idle, None, now);
+                            }
+                        }
                         ctrl.bridge.send(UiToBridge::SetLive {
                             on: next,
                             provider: ctrl.state.settings.live_provider.clone(),
@@ -1019,6 +1031,13 @@ fn process_bridge_events() {
             BridgeToUi::LiveState(ls) => {
                 APP.with(|c| {
                     if let Some(ref mut ctrl) = *c.borrow_mut() {
+                        // Off by the brain's word (no key, a dropped connection):
+                        // the companion stops listening with it.
+                        if ctrl.state.live && !ls.on {
+                            let mut ost = ctrl.overlay.state.borrow_mut();
+                            let now = ost.now_s();
+                            ost.buddy.set_state(BuddyState::Idle, None, now);
+                        }
                         ctrl.state.live = ls.on;
                         ctrl.state.live_detail = ls.error;
                     }
