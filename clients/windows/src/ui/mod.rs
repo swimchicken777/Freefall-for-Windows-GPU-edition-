@@ -646,6 +646,21 @@ fn trigger_settings_tab(initial_tab: Option<SettingsTab>) {
                 sync_ui();
             }),
             on_request_drive_consent: Box::new(|| prompt_drive_consent()),
+            on_request_confirm_off: Box::new(|| {
+                consent::show_confirmations_off(|approved, _| {
+                    if approved {
+                        APP.with(|c| {
+                            if let Some(ref mut ctrl) = *c.borrow_mut() {
+                                ctrl.state.settings.confirm_risky = false;
+                                ctrl.state.save_settings();
+                            }
+                        });
+                        settings::set_confirm_risky(false);
+                        reconnect_bridge();
+                        sync_ui();
+                    }
+                });
+            }),
         },
     );
 }

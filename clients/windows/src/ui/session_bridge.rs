@@ -455,6 +455,13 @@ impl ActiveSession {
         // refuses Drive for every client (and closed the session when the
         // saved mode was Drive).
         let mut create = serde_json::to_value(&create).map_err(|e| e.to_string())?;
+        // The Safety switch "Ask before sending, deleting, paying or
+        // passwords". The brain lets only the app that started it (the owner
+        // proof below) turn the asking off; quit and close shortcuts still
+        // ask and deny rules still apply (safety/gate.py).
+        if let Some(obj) = create.as_object_mut() {
+            obj.insert("confirmations".into(), json!(self.cfg.confirm_risky));
+        }
         if let (Some((nonce, proof)), Some(obj)) = (super::owner::proof(), create.as_object_mut()) {
             obj.insert("owner_nonce".into(), json!(nonce));
             obj.insert("owner_proof".into(), json!(proof));

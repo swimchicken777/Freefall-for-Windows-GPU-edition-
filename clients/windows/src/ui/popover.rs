@@ -108,6 +108,8 @@ pub struct PopoverSnapshot {
     /// What was asked before, newest first, each text once: the Up key in
     /// the ask field walks back through these.
     pub asked: Vec<String>,
+    /// The user turned "ask before sending, deleting, paying" off.
+    pub confirmations_off: bool,
     pub dark: bool,
 }
 
@@ -144,6 +146,7 @@ impl PopoverSnapshot {
                 .into_iter()
                 .map(|t| (t.title.clone(), t.landed(), t.duration(now), (now - t.started_unix).max(0.0)))
                 .collect(),
+            confirmations_off: !st.settings.confirm_risky,
             asked: {
                 let mut seen = std::collections::HashSet::new();
                 st.tasks
@@ -388,6 +391,9 @@ fn compute_height(s: &PopoverSnapshot) -> i32 {
     if s.mode == Mode::Background || s.capture_mode == CaptureScopeMode::App {
         h += 34 + app_menu_height() as i32;
     }
+    if s.confirmations_off {
+        h += 26;
+    }
     if let Some(ref ans) = s.answer {
         h += 80 + answer_body_height(ans);
     }
@@ -520,6 +526,11 @@ fn paint_popover(canvas: &Canvas, w: f32, h: f32) {
         y += 32.0;
         canvas.draw_text(mode_note(s.mode), pad, y, w - pad * 2.0, 20.0, TypeStyle::Callout, palette::INK2.resolve(dark), AlignH::Left, AlignV::Center, false);
         y += 26.0;
+        if s.confirmations_off {
+            canvas.fill_round_rect(pad, y - 2.0, w - pad * 2.0, 22.0, 6.0, palette::HOLD.resolve(dark).with_alpha(0.16));
+            canvas.draw_text("Asking is off: it sends, deletes and pays without asking.", pad + 8.0, y - 2.0, w - pad * 2.0 - 16.0, 22.0, TypeStyle::Caption, palette::HOLD_DEEP.resolve(dark), AlignH::Left, AlignV::Center, false);
+            y += 26.0;
+        }
 
         // Private app selector (when Background or App scope)
         if s.mode == Mode::Background || s.capture_mode == CaptureScopeMode::App {

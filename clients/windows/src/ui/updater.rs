@@ -26,13 +26,23 @@ impl Default for UpdateStatus {
             current: env!("CARGO_PKG_VERSION").to_string(),
             latest: None,
             update_available: false,
-            release_url: "https://github.com/virajverse/freefall/releases".into(),
-            note: "Not checked yet.".into(),
+            release_url: "https://github.com/swimchicken777/Freefall-for-Windows-GPU-edition-/releases".into(),
+            note: "New builds of this edition are listed on its Releases page.".into(),
         }
     }
 }
 
-pub fn check_for_updates(python_exe: Option<&Path>) -> UpdateStatus {
+/// This edition has no update feed of its own yet: `freefall update --check`
+/// looks at another project's releases, so it is not asked. The Releases
+/// button opens this edition's page.
+pub fn check_for_updates(_python_exe: Option<&Path>) -> UpdateStatus {
+    let mut st = UpdateStatus::default();
+    st.note = "This edition does not check by itself yet. Open Releases to see whether a newer build is out.".into();
+    st
+}
+
+#[allow(dead_code)]
+fn check_upstream_updates(python_exe: Option<&Path>) -> UpdateStatus {
     let mut st = UpdateStatus::default();
     let Some(py) = python_exe else {
         st.note = "Open GitHub Releases to check for newer Windows MSI builds.".into();

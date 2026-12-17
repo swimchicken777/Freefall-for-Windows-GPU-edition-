@@ -177,6 +177,21 @@ enum SetHit {
 pub struct SettingsCallbacks {
     pub on_changed: Box<dyn FnMut(Settings)>,
     pub on_request_drive_consent: Box<dyn FnMut()>,
+    pub on_request_confirm_off: Box<dyn FnMut()>,
+}
+
+thread_local! {
+    static WANT_CONFIRM_OFF: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// The answer to the warning: show the switch as the app now has it.
+pub fn set_confirm_risky(on: bool) {
+    SET.with(|c| {
+        if let Some(ref mut s) = *c.borrow_mut() {
+            s.settings.confirm_risky = on;
+            unsafe { let _ = InvalidateRect(Some(s.hwnd), None, false); }
+        }
+    });
 }
 
 struct SettingsUi {
@@ -597,17 +612,16 @@ fn paint_settings(canvas: &Canvas, w: f32, h: f32) {
                 row_button(canvas, x, y, rw, "Language", super::i18n::choice_label(&st.settings.ui_language), st.hovered == Some(SetHit::CycleLanguage), dark, &mut st.hits, SetHit::CycleLanguage);
                 y += 46.0;
                 row_switch(canvas, x, y, rw, "Start brain automatically", "Starts the local brain with your model and keys", st.settings.auto_start_brain, dark, &mut st.hits, SetHit::ToggleAutoStart);
-                y += 58.0;
-                row_switch(canvas, x, y, rw, "Remember task context", "Keep recent tasks for follow-ups in this session", st.settings.memory_enabled, dark, &mut st.hits, SetHit::ToggleMemory);
-                y += 58.0;
-                row_switch(canvas, x, y, rw, "Check for updates daily", "Tells you when a newer release is out; nothing downloads by itself", st.settings.update_daily, dark, &mut st.hits, SetHit::ToggleUpdateDaily);
+                // "Remember task context" and "Check for updates daily" were
+                // shown here but nothing read them: removed rather than left
+                // as switches that do nothing.
             }
             SettingsTab::Safety => {
                 header(canvas, x, &mut y, "Safety", dark);
-                row_switch(canvas, x, y, rw, "Ask before sending, deleting, paying or passwords", "Everything else runs without asking", st.settings.confirm_risky, dark, &mut st.hits, SetHit::ToggleConfirmRisky);
+                row_switch(canvas, x, y, rw, "Ask before sending, deleting, paying or passwords", if st.settings.confirm_risky { "Everything else runs without asking" } else { "Off: it sends, deletes and pays without asking. At your own risk." }, st.settings.confirm_risky, dark, &mut st.hits, SetHit::ToggleConfirmRisky);
                 y += 58.0;
-                row_button(canvas, x, y, rw, "Confirmation countdown", &format!("{} s (click to cycle)", st.settings.countdown_s), st.hovered == Some(SetHit::CycleCountdown), dark, &mut st.hits, SetHit::CycleCountdown);
-                y += 46.0;
+                // (The countdown row was removed: the brain sets the countdown
+                // of each confirmation and never read this value.)
                 row_switch(canvas, x, y, rw, "Allow Drive mode", "Drive uses your real mouse and keyboard; Esc twice stops.", st.settings.drive_consent, dark, &mut st.hits, SetHit::ToggleDriveConsent);
                 y += 58.0;
                 canvas.fill_round_rect(x, y, rw, 42.0, radius::CARD, palette::SURFACE_SUNKEN.resolve(dark));
@@ -796,7 +810,7 @@ fn paint_settings(canvas: &Canvas, w: f32, h: f32) {
                 );
                 y += 48.0;
                 let app_lbl = if st.settings.private_app.is_empty() { "Pick an app…".into() } else { st.settings.private_app.clone() };
-                row_button(canvas, x, y, rw, "Private app", &app_lbl, st.hovered == Some(SetHit::CyclePrivateApp), dark, &mut st.hits, SetHit::CyclePrivateApp);
+                row_button(canvas, x, y, rw, "App to work in", &app_lbl, st.hovered == Some(SetHit::CyclePrivateApp), dark, &mut st.hits, SetHit::CyclePrivateApp);
                 y += 56.0;
                 canvas.draw_text(
                     "In Private mode, only that app's windows are captured and masked on black. Password fields (IsPassword) are never read or acted on.",
@@ -1062,7 +1076,7 @@ fn paint_settings(canvas: &Canvas, w: f32, h: f32) {
                 canvas.fill_round_rect(x, uy, rw, 102.0, radius::CARD, palette::SURFACE_SUNKEN.resolve(dark));
                 canvas.draw_text(&format!("Freefall for Windows v{}", st.update_status.current), x + 12.0, uy + 12.0, rw - 140.0, 20.0, TypeStyle::Headline, palette::INK.resolve(dark), AlignH::Left, AlignV::Center, false);
                 canvas.draw_text(&st.update_status.note, x + 12.0, uy + 38.0, rw - 140.0, 36.0, TypeStyle::Callout, palette::INK2.resolve(dark), AlignH::Left, AlignV::Top, true);
-                paint_secondary_button(canvas, x + rw - 122.0, uy + 12.0, 110.0, 26.0, "Check now", st.hovered == Some(SetHit::CheckUpdates), dark);
+                paint_secondary_button(canvas, x + rw - 122.0, uy + 12.0, 110.0, 26.0, "About updates", st.hovered == Some(SetHit::CheckUpdates), dark);
                 st.hits.push(x + rw - 122.0, uy + 12.0, 110.0, 26.0, SetHit::CheckUpdates);
                 paint_secondary_button(canvas, x + rw - 122.0, uy + 46.0, 110.0, 26.0, "Releases…", st.hovered == Some(SetHit::OpenReleases), dark);
                 st.hits.push(x + rw - 122.0, uy + 46.0, 110.0, 26.0, SetHit::OpenReleases);
@@ -1284,7 +1298,16 @@ extern "system" fn settings_wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam
                         SetHit::ToggleAutoStart => s.settings.auto_start_brain = !s.settings.auto_start_brain,
                         SetHit::ToggleMemory => s.settings.memory_enabled = !s.settings.memory_enabled,
                         SetHit::ToggleUpdateDaily => s.settings.update_daily = !s.settings.update_daily,
-                        SetHit::ToggleConfirmRisky => s.settings.confirm_risky = !s.settings.confirm_risky,
+                        SetHit::ToggleConfirmRisky => {
+                            if s.settings.confirm_risky {
+                                // Off only after the warning is accepted.
+                                WANT_CONFIRM_OFF.with(|w| w.set(true));
+                                consent_needed = true;
+                                notify = false;
+                            } else {
+                                s.settings.confirm_risky = true;
+                            }
+                        }
                         SetHit::CycleCountdown => {
                             s.settings.countdown_s = match s.settings.countdown_s {
                                 15 => 30,
@@ -1663,7 +1686,9 @@ extern "system" fn settings_wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam
                     style_window_frame(hwnd, dark);
                 }
                 if let Some(mut cbs) = taken_cb {
-                    if consent_needed {
+                    if consent_needed && WANT_CONFIRM_OFF.with(|w| w.replace(false)) {
+                        (cbs.on_request_confirm_off)();
+                    } else if consent_needed {
                         (cbs.on_request_drive_consent)();
                     } else if let Some(s) = snap {
                         (cbs.on_changed)(s);

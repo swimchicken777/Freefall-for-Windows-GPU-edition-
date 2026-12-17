@@ -26,6 +26,8 @@ use super::theme::{TypeStyle, palette, radius, resolve_dark};
 #[derive(Debug, Clone)]
 pub enum ConsentKind {
     DriveEnable,
+    /// Turning "ask before sending, deleting, paying" off.
+    ConfirmationsOff,
     SafetyAction {
         confirm_id: String,
         summary: String,
@@ -55,6 +57,10 @@ thread_local! {
 
 pub fn show_drive_consent(on_result: impl FnMut(bool, bool) + 'static) {
     open_modal(ConsentKind::DriveEnable, on_result);
+}
+
+pub fn show_confirmations_off(on_result: impl FnMut(bool, bool) + 'static) {
+    open_modal(ConsentKind::ConfirmationsOff, on_result);
 }
 
 pub fn show_confirm_modal(
@@ -151,6 +157,13 @@ fn paint_modal(canvas: &Canvas, w: f32, h: f32, dark: bool) {
                 "Drive uses your real mouse and keyboard to act across Windows apps. Move the pointer or press Esc twice at any time to stop immediately.",
                 "Allow Drive",
                 "Keep Safe Mode",
+                None,
+            ),
+            ConsentKind::ConfirmationsOff => (
+                "Stop asking before risky actions?",
+                "Freefall will send messages, delete things, pay and enter passwords without asking you first. These cannot be undone, and what it does is your responsibility.",
+                "Turn Off",
+                "Keep Asking",
                 None,
             ),
             ConsentKind::SafetyAction {
