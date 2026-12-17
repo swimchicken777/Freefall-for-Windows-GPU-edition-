@@ -322,6 +322,10 @@ struct ActiveSession {
     cfg: BridgeConfig,
     guard: FrameGuard,
     arbiter: InputArbiter,
+    /// Until then the user's own mouse and keys are not a takeover: a
+    /// confirmation is on screen (the agent is waiting, not acting) or was
+    /// just answered. See `poll_monitor`.
+    confirm_grace_until: Option<Instant>,
     session_id: Option<String>,
     seq: u32,
     ids: u64,
@@ -393,6 +397,7 @@ impl ActiveSession {
             cfg,
             guard,
             arbiter: InputArbiter::new(),
+            confirm_grace_until: None,
             session_id: None,
             seq: 0,
             ids: 0,
@@ -620,7 +625,12 @@ impl ActiveSession {
             // key or pointer event during a task used to cancel it, including
             // letting go of the Enter key that submitted it. Esc twice still
             // stops in every mode.
-            let takeover = self.busy && self.cfg.mode == Mode::Drive;
+            // Not while a confirmation is asked or was just answered: the
+            // agent is waiting for the user there, and moving the pointer to
+            // press Allow cancelled the very task being allowed. Esc twice
+            // (below) still stops everything.
+            let confirming = self.confirm_grace_until.is_some_and(|t| Instant::now() < t);
+            let takeover = self.busy && self.cfg.mode == Mode::Drive && !confirming;
             match self.arbiter.observe(ev, takeover) {
                 Decision::Ignore => {}
                 Decision::Interrupt => {
@@ -1042,6 +1052,9 @@ fn worker_loop(rx: Receiver<UiToBridge>, inbox: Arc<Mutex<VecDeque<BridgeToUi>>>
                 }
                 UiToBridge::ConfirmReply { confirm_id, approved } => {
                     if let Some(ref mut s) = active {
+                        // Answered: a moment more, for the pointer leaving the
+                        // button and the click being let go.
+                        s.confirm_grace_until = Some(Instant::now() + Duration::from_millis(1500));
                         let _ = s.send_json(ev::CONFIRM_REPLY, &ConfirmReply { confirm_id, approved });
                     }
                 }
@@ -1148,6 +1161,9 @@ fn worker_loop(rx: Receiver<UiToBridge>, inbox: Arc<Mutex<VecDeque<BridgeToUi>>>
                             BrainEvent::TaskUpdated(t) => push_ui(&inbox, hwnd_raw, BridgeToUi::TaskUpdated(t)),
                             BrainEvent::ConfirmRequest(r) => {
                                 eprintln!("confirmation asked: {}", r.summary);
+                                // For the countdown and a little after, so the rule
+                                // comes back by itself when nobody answers.
+                                s.confirm_grace_until = Some(Instant::now() + Duration::from_secs_f64(r.countdown_s.clamp(1.0, 600.0) + 2.0));
                                 push_ui(&inbox, hwnd_raw, BridgeToUi::ConfirmRequest {
                                     confirm_id: r.confirm_id,
                                     cmd_id: r.cmd_id,
