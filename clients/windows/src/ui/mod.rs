@@ -910,6 +910,10 @@ fn process_bridge_events() {
                         // there it still shows where the action lands.
                         if let Some(ref ctrl) = *c.borrow()
                             && ctrl.state.settings.mode != Mode::Drive
+                            // And in every mode it stays put unless the user
+                            // turned on "Follow my cursor": by default the
+                            // companion is a status light, not a pointer.
+                            && ctrl.state.settings.follow_cursor
                         {
                             let mut ost = ctrl.overlay.state.borrow_mut();
                             let now = ost.now_s();
