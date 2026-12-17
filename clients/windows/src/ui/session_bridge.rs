@@ -534,7 +534,14 @@ impl ActiveSession {
             {
                 push_ui(inbox, hwnd_raw, BridgeToUi::UserEscapeOnce);
             }
-            match self.arbiter.observe(ev, self.busy) {
+            // Takeover (the user's own input cancels the task) is for Drive
+            // mode only, where the agent is using the real mouse and
+            // keyboard. In the other modes the user keeps working: here any
+            // key or pointer event during a task used to cancel it, including
+            // letting go of the Enter key that submitted it. Esc twice still
+            // stops in every mode.
+            let takeover = self.busy && self.cfg.mode == Mode::Drive;
+            match self.arbiter.observe(ev, takeover) {
                 Decision::Ignore => {}
                 Decision::Interrupt => {
                     let released = self.backends.input.let_go().unwrap_or_default();
@@ -1005,7 +1012,7 @@ fn worker_loop(rx: Receiver<UiToBridge>, inbox: Arc<Mutex<VecDeque<BridgeToUi>>>
                                 });
                             }
                             BrainEvent::Label(l) => {
-                                s.busy = matches!(l.label.as_str(), "Thinking" | "Working" | "Waiting for you");
+                                s.busy = matches!(l.label.as_str(), "Working");
                                 push_ui(&inbox, hwnd_raw, BridgeToUi::Label { label: l.label, detail: l.detail });
                             }
                             BrainEvent::Say(say) => push_ui(&inbox, hwnd_raw, BridgeToUi::Say(say.text)),
