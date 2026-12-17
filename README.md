@@ -16,167 +16,66 @@
 
 <p align="center"><b>English</b> · <a href="README.zh-TW.md">繁體中文</a></p>
 
-<p align="center"><b>Say what you want; it works your Windows PC for you — and the model can run on your own GPU.</b></p>
+<p align="center"><b>Say what you want; it works your Windows PC for you.</b></p>
+
+A voice and screen computer-use agent for Windows 10/11: press a key, type or say "open Notepad and write a shopping list", and it opens the app and types. An independent Windows edition of [Freefall](https://github.com/walidboulanouar/freefall) (the open-source alternative to OpenAI Skydive); not an official Freefall release.
+
+> **Early preview.** Works for short tasks in ordinary apps with a cloud model. Local GPU models are experimental. [What is and is not tested](docs/details.md#what-is-tested).
 
 <p align="center">
-  <a href="#install-from-source">Install</a> ·
-  <a href="#use-it">Use it</a> ·
-  <a href="#local-or-cloud-what-to-expect">Local or cloud</a> ·
-  <a href="#safety">Safety</a> ·
-  <a href="#what-is-tested">What is tested</a> ·
-  <a href="#where-this-comes-from">Credits</a>
+  <img src="assets/windows-companion-states.png" alt="The companion in its seven states." width="820">
 </p>
 
-A voice and screen computer-use agent for Windows 10/11. Hold a key, say "open Notepad and write a shopping list", and a companion on screen opens the app and types. This is an independent Windows edition of [Freefall](https://github.com/walidboulanouar/freefall), the open-source alternative to OpenAI Skydive; it is not an official Freefall release.
+## Get started
 
-> **Early preview.** Developed and tested on one Windows 11 Arm64 machine. The x64 installer has been installed and started on one native x64 PC; the task tests below were all run on the Arm64 machine. See [What is tested](#what-is-tested) for exactly what has and has not been checked.
+1. **Download** the installer (x64) from [Releases](https://github.com/swimchicken777/Freefall-for-Windows-GPU-edition-/releases) and run it. It is not code-signed, so Windows warns about an unknown publisher.
+2. Open **Freefall for Windows (GPU)** from the Start menu. It lives in the system tray.
+3. **Add an API key**: Settings → Models → paste the key → **Save key**.
+4. Press `Ctrl+Shift+Space`, type a request, press Enter. Hold `Ctrl+Space` to speak. `Esc` twice stops everything.
 
-<p align="center">
-  <img src="assets/windows-companion-states.png" alt="The companion in its seven states: idle, listening, thinking, working, paused, error, done." width="820">
-</p>
+### Which key you need
+
+**The defaults need an OpenAI API key.** As in Freefall, the model that checks each step and decides when a task is done is OpenAI's `gpt-6-luna`, and so is the default speech-to-text.
+
+| You have | What you get |
+|---|---|
+| **An OpenAI key** | Everything: planning, checking, voice. One key is enough. |
+| An OpenRouter, Anthropic, Gemini or DeepSeek key **and** an OpenAI key | That vendor's model plans; OpenAI checks and listens. (The default: Claude Haiku 5.5 through OpenRouter.) |
+| Only a non-OpenAI key | It plans and acts, but checking falls back to offline rules that cannot confirm a task is done, and voice needs another speech-to-text service. You can name another checking model in Settings → Models → **Checked by**. |
 
 ## What this edition adds
 
-| | |
-|---|---|
-| **Runs on your GPU, one click** | Settings → Models → **Install** sets up [Ollama](https://ollama.com) if it is missing, downloads open vision models (Qwen3-VL), and switches Freefall to them. Two set-ups: **Fast** (8B) and **Accurate** (32B). Screens then never leave your PC. **Experimental:** these models do not yet finish multi-step tasks reliably, see "Local or cloud" below. |
-| **Or any cloud model** | OpenRouter, OpenAI, Anthropic, Gemini, DeepSeek and others. Keys are encrypted on the PC (Windows DPAPI) and handed only to the local brain. |
-| **Opens and switches apps natively** | `open "Notepad"` starts an app, switches to it if it is already running, or opens a document by file name. No hunting through the Start menu with screenshots. |
-| **Asks only when it matters** | A confirmation appears before sending, deleting, paying, entering a password, or quitting and closing. Ordinary typing and clicking run without interruption. |
-| **Hold to talk** | Hold `Ctrl+Space`, speak, release. Chinese and English both work. |
-| **English or Traditional Chinese interface** | Settings → General → **Language**: follow Windows, English, or 繁體中文. |
-| **Native and small** | The client is Rust with Direct2D: one 2.6 MB program, no browser runtime. |
+- **Native Windows client** in Rust and Direct2D: one small program, no browser runtime.
+- **Opens and switches apps by name**, instead of hunting through the Start menu with screenshots.
+- **Asks before it sends, deletes, pays, enters a password, quits or closes**; ordinary typing and clicking are not interrupted.
+- **Four modes**: Dry-run (plans only), Background (one app, your pointer stays put), Drive (your real mouse and keyboard), Guide (shows you where to click).
+- **English or Traditional Chinese** interface.
+- **Local models on your GPU, one click** (Qwen3-VL through Ollama). **Experimental:** in our tests they do not finish multi-step tasks; use a cloud model for real work. The GPU is already good at finding things on screen (20 of 20 keys, 0.87 s each), which is where this project is taking it. [Numbers](docs/details.md).
 
-<p align="center">
-  <img src="assets/windows-settings-models.png" alt="Settings, Models page: Run on this PC, Cloud model, API keys." width="620">
-</p>
+## Good to know
 
-## Install (from source)
+- With a cloud model, screenshots and your request go to the provider you picked. Password fields are never read.
+- It operates a computer on its own: watch it while it works.
+- Not in the installed build yet: on-device speech and the Edge voice (run from source for those); local models need Ollama installed separately.
+- [Measurements, privacy, safety, test coverage and building the installer](docs/details.md).
 
-You need Windows 10/11, [Python 3.11 or later](https://www.python.org/downloads/windows/), and [Rust](https://rustup.rs/) with the MSVC toolchain.
+## Build from source
+
+Needs [Python 3.11+](https://www.python.org/downloads/windows/) and [Rust](https://rustup.rs/) (MSVC).
 
 ```powershell
 git clone https://github.com/swimchicken777/Freefall-for-Windows-GPU-edition-.git freefall-windows-gpu
 cd freefall-windows-gpu
-
-# 1. The brain (Python)
 python -m venv .venv
 .\.venv\Scripts\pip install -e .
-
-# 2. The Windows client (Rust)
-cd clients
-cargo build --release --locked -p freefall-windows
-cd ..
-
-# 3. Start it
+cd clients; cargo build --release --locked -p freefall-windows; cd ..
 .\clients\target\release\freefall-ui.exe
 ```
 
-Freefall appears in the system tray. Then choose where the model runs:
+## Credits and license
 
-- **On your GPU:** Settings → Models → **Install Fast (8B)** (6 GB) or **Install Accurate (32B)** (20 GB). Experimental.
-- **In the cloud:** Settings → Models → pick a provider, paste its key, **Save key**.
-
-Voice needs a speech-to-text model: Settings → Voice & Shortcuts.
-
-### Building the installer
-
-`clients\windows\packaging\build-installer.ps1` builds an x64 MSI with the app, a signed python.org Python and the brain with its hash-locked dependencies, so the PC it is installed on needs neither Rust nor Python. It needs the .NET SDK (for WiX) and runs on x64 or Arm64. The installer is **not code-signed** (Windows will warn about an unknown publisher) and has been installed and started on one native x64 PC (v0.1.2).
-
-**Download:** the latest installer is on the [Releases page](https://github.com/swimchicken777/Freefall-for-Windows-GPU-edition-/releases). In the installed build, typing, cloud models, cloud speech-to-text and the Windows voice work. On-device speech (Parakeet) and the Edge voice cannot be installed from its settings yet (the bundled Python has no package installer); for those, run from source. Local models need Ollama installed separately.
-
-## Use it
-
-- `Ctrl+Shift+Space` opens the ask window; type a request and press Enter.
-- Hold `Ctrl+Space` to speak a request instead.
-- Press `Esc` twice to stop everything, at any time.
-
-Modes, in the ask window:
-
-| Mode | What it does |
-|---|---|
-| Dry-run | Plans and shows the steps; touches nothing. |
-| Background | Works inside one app; your pointer stays put. |
-| Drive | Uses your real mouse and keyboard. |
-| Guide | Shows you where to click; you do it. |
-
-## Local or cloud: what to expect
-
-Two local set-ups, both open models on your GPU:
-
-| Set-up | Models | GPU memory | Download |
-|---|---|---|---|
-| **Fast** | Qwen3-VL 8B | about 7 GB | 6 GB |
-| **Accurate** | Qwen3-VL 32B | about 26 GB | 20 GB |
-
-Measured on the development machine (NVIDIA GPU with 64 GB, Windows 11):
-
-| | Fast (8B) | Accurate (32B) | Cloud (Claude Haiku 5.5 + GPT decision model) |
-|---|---|---|---|
-| Time to the first word of each step | about 1 s | 2.5–6 s | about 1 s |
-| "Open Notepad and replace everything with a sentence", really carried out | **did not finish**: repeats its steps until the turn limit | **did not finish**: opens the app again every turn | done in 4–11 s (5 of 5 runs) |
-| "Open Calculator and work out A times B", really carried out | reached the answer once, repeating steps on the way | did not finish | done in 2–13 s (3 runs; one of them typed onto a leftover digit and reported a wrong result as done) |
-
-**The local set-ups are experimental.** They install and run entirely on the GPU and cost nothing per task, but in our tests neither model finishes a multi-step task reliably: they repeat steps and do not notice that the task is complete. The cloud set-up is the one to use for real work today. You can switch at any time.
-
-### What the GPU is already good at
-
-Planning a whole task is where the local models fail. Finding things on the screen is where they are strong, and that is the direction this project is taking the GPU: **the cloud model thinks, the GPU sees and hears.**
-
-| Measured on the same machine | Result |
-|---|---|
-| **Finding a key on screen** (20 Calculator keys, checked against the rectangles Windows reports; `bench/grounding_calculator.py`) | Qwen3-VL 32B: 20 of 20 in the window alone and 20 of 20 in a full 1280x720 screenshot, 0.87 s each. Qwen3-VL 8B: 19 of 20 in the window alone, 13 of 20 in the full screenshot, 0.21 s each. |
-| **Speech to text on the PC** (Parakeet v3, a 3.8 s sentence; `bench/local_speech.py`) | 0.1 s once loaded, every word right. Runs on the CPU today: your voice never leaves the PC. |
-
-For comparison, the cloud planner clicking the same Calculator keys from a screenshot finished 1 of 3 tasks; that is why Freefall now tells the model to type instead of clicking small keys. Using the GPU model to place the clicks the cloud model asks for is the next step and is **not built yet**.
-
-## What leaves your computer
-
-- **Local model:** nothing. Screenshots, the element list and your request stay on the PC.
-- **Cloud model:** screenshots of the screen (or of one app, in Private mode) and your request go to the provider you picked. Password fields are never read.
-- **Voice:** with a cloud speech-to-text model, the recording of your request goes to that provider.
-- The ask window and the companion are hidden from screenshots by default, so the model does not see or click them.
-
-## Safety
-
-- Confirmations before send, delete, pay, password entry, quit and close cannot be turned off by a model's answer; the rules run in the brain, in order, on every command.
-- Drive mode is off until you allow it in Settings → Safety.
-- `Esc` twice always stops the task.
-
-This is software that operates a computer on its own. Watch it while it works, and do not point it at anything you could not afford to have clicked.
-
-## What is tested
-
-Checked on the development machine (Windows 11 on Arm64, NVIDIA GPU):
-
-- Typed and spoken requests in Drive mode with a cloud model: opening apps, switching to a running app, typing one and several lines, simple sums in Calculator. About a dozen runs, in Notepad and Calculator only.
-- The one-click local models: download, registration, detection. Real tasks with them did not finish (see above).
-- On-screen grounding and local speech, with the scripts in `bench/`.
-- The Windows client's unit tests (74 pass).
-- The confirmation rules, as 17 automated tests (send, delete, pay, password, quit, close ask; ordinary typing and clicking do not).
-- The x64 build compiles and passes its built-in self-test (run under emulation). The v0.1.2 installer was installed and started on one native x64 PC.
-
-Not yet checked:
-
-- Confirmations inside real mail and shopping apps.
-- Browsers, File Explorer and longer multi-step tasks, in any systematic way.
-- Installing Ollama automatically on a PC that does not have it.
-- The task tests above on a native x64 PC (only installing and starting was checked there), upgrading from an older installer, and Live mode.
-
-Known problems:
-
-- A task can be reported as done with a wrong result (seen once: a sum typed onto a digit left in Calculator).
-- `pytest` shows 10 failures and 2 collection errors that come from files this repository does not carry (upstream's CI workflows, install script and MSI sources), and `tests/test_server.py::test_stale_replans` can time out when the machine is busy; it passes on its own.
-
-## Where this comes from
-
-- **Freefall**, by `walidboulanouar` and the Freefall contributors — the brain, the protocol, the safety gate, the design, and the macOS app: <https://github.com/walidboulanouar/freefall>
-- **The first native Windows client** (Rust, Direct2D), which this edition started from: <https://github.com/virajverse/freefall>
-
-This edition's own work: the one-click local model, native app opening and switching, focus reporting for the safety gate, a screen-capture fix that stopped text being typed twice, hold-to-talk, single-instance start-up, the companion's new look, and the reworked ask window and Models page.
-
-The original README, with the command grammar, the command-line tools and the macOS instructions, is kept at [docs/README-original.md](docs/README-original.md).
-
-## License
+- **Freefall** by `walidboulanouar` and contributors: the brain, protocol, safety gate and design. <https://github.com/walidboulanouar/freefall>
+- **The first native Windows client**, which this edition started from: <https://github.com/virajverse/freefall>
+- The original README is kept at [docs/README-original.md](docs/README-original.md).
 
 MIT, the same as Freefall. See [LICENSE](LICENSE).
