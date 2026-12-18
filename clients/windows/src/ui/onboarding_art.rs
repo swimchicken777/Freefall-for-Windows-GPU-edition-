@@ -27,7 +27,7 @@ pub fn paint_share_art(canvas: &Canvas, x: f32, y: f32, w: f32, h: f32, private_
     let border_col = if private_mode {
         Rgba::from_hex(0xF2A600, 1.0) // Windows capture yellow border!
     } else {
-        Rgba::from_hex(0x12A594, 1.0)
+        Rgba::from_hex(0xFF6233, 1.0)
     };
     canvas.stroke_round_rect(mx + 2.0, my + 2.0, mw - 4.0, mh - 4.0, 9.0, border_col, 2.0);
     canvas.draw_text(
@@ -98,7 +98,7 @@ pub fn paint_practice_stage(canvas: &Canvas, x: f32, y: f32, w: f32, h: f32, ste
     canvas.draw_text(query, cx + 26.0, cy + 48.0, cw - 130.0, 28.0, TypeStyle::Body, q_col, AlignH::Left, AlignV::Center, false);
 
     let bx = cx + cw - 86.0;
-    canvas.fill_round_rect(bx, cy + 48.0, 70.0, 28.0, 7.0, Rgba::from_hex(0x12A594, 1.0));
+    canvas.fill_round_rect(bx, cy + 48.0, 70.0, 28.0, 7.0, Rgba::from_hex(0xFF6233, 1.0));
     canvas.draw_text("Search", bx, cy + 48.0, 70.0, 28.0, TypeStyle::Label, Rgba::WHITE, AlignH::Center, AlignV::Center, false);
     if step_idx >= 2 {
         canvas.stroke_round_rect(bx - 3.0, cy + 45.0, 76.0, 34.0, 9.0, palette::CANOPY.resolve(dark), 2.5);
