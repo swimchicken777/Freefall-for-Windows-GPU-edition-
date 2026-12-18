@@ -143,6 +143,16 @@ class WireGate(SafetyGate):
         self.held = session.held
         self.line = session.typed_line
 
+    # The session's switch, read at every check: "Always allow" in the
+    # confirmation window turns the asking off in the middle of a task.
+    @property
+    def confirmations(self):
+        return getattr(self.s, "confirmations", True)
+
+    @confirmations.setter
+    def confirmations(self, value):
+        pass  # the session owns it (session.create, confirm.reply)
+
     def reported_held(self) -> set[str]:
         """Keys the client says are down (client.state `held`), named as the
         gate names them (mouse_left is the mouse). The Windows and Linux

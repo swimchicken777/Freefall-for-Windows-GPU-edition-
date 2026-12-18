@@ -271,6 +271,7 @@ pub const TABLE: &[(&str, &str)] = &[
     ("Check now", "立即檢查"),
     ("Releases…", "版本頁面…"),
     ("Updates", "更新"),
+    ("Always allow", "以後都允許，別再問"),
     ("Use my ChatGPT plan", "使用我的 ChatGPT 方案"),
     ("✓ In use: ChatGPT plan", "✓ 使用中：ChatGPT 方案"),
     ("ChatGPT plan: run codex login first", "ChatGPT 方案：請先執行 codex login"),

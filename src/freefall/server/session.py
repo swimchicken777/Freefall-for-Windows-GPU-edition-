@@ -749,6 +749,13 @@ class Session:
                         self.resolve(r["cmd_id"], r)
             case "confirm.reply":
                 if d["confirm_id"] != getattr(self, "cmd_id", None):
+                    # "Always allow" in the confirmation window: the same
+                    # switch as session.create's `confirmations`, and under
+                    # the same rule (only the app that started the brain turns
+                    # the asking off). It takes effect now: the gate reads the
+                    # session's value at every check (WireGate.confirmations).
+                    if d["approved"] is True and d.get("always") is True and self.owner:
+                        self.confirmations = False
                     self.resolve(d["confirm_id"], d["approved"] is True)
             case "computer.input.nack":
                 await self.stop()

@@ -260,7 +260,7 @@ fn wire_overlay_callbacks() {
         ost.callbacks.on_confirm = Some(Box::new(|cid, approved| {
             APP.with(|c| {
                 if let Some(ref ctrl) = *c.borrow() {
-                    ctrl.bridge.send(UiToBridge::ConfirmReply { confirm_id: cid, approved });
+                    ctrl.bridge.send(UiToBridge::ConfirmReply { confirm_id: cid, approved, always: false });
                 }
             });
         }));
@@ -930,12 +930,21 @@ fn process_bridge_events() {
                     }
                 });
                 let cid = confirm_id.clone();
-                show_confirm_modal(confirm_id, summary, countdown_s, move |approved, stop_all| {
+                show_confirm_modal(confirm_id, summary, countdown_s, move |answer| {
+                    let (approved, stop_all) = (answer.approved(), answer == consent::Answer::StopAll);
+                    let always = answer == consent::Answer::Always;
                     APP.with(|c| {
-                        if let Some(ref ctrl) = *c.borrow() {
+                        if let Some(ref mut ctrl) = *c.borrow_mut() {
+                            if always {
+                                // "Always allow": the Safety switch goes off
+                                // and is saved, as if set in Settings.
+                                ctrl.state.settings.confirm_risky = false;
+                                ctrl.state.save_settings();
+                            }
                             ctrl.bridge.send(UiToBridge::ConfirmReply {
                                 confirm_id: cid.clone(),
                                 approved,
+                                always,
                             });
                             if stop_all {
                                 ctrl.bridge.send(UiToBridge::Stop { scope: NackScope::Escape });
@@ -945,6 +954,9 @@ fn process_bridge_events() {
                             ost.buddy.answer_confirm(approved, None, None, now);
                         }
                     });
+                    if always {
+                        settings::set_confirm_risky(false);
+                    }
                     sync_ui();
                 });
             }

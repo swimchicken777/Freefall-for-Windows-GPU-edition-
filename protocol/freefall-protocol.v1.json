@@ -275,8 +275,9 @@
     "ConfirmReply": {
       "x-events": ["confirm.reply"], "x-direction": "client-to-brain", "x-swift": "ConfirmReply",
       "type": "object", "required": ["confirm_id", "approved"], "additionalProperties": false,
-      "properties": {"confirm_id": {"type": "string"}, "approved": {"type": "boolean"}},
-      "examples": [{"confirm_id": "0004", "approved": false}]
+      "properties": {"confirm_id": {"type": "string"}, "approved": {"type": "boolean"},
+                     "always": {"type": "boolean", "description": "With approved true: stop asking from now on, as session.create's confirmations false. Honoured only from the app that started the brain; quit and close shortcuts still ask."}},
+      "examples": [{"confirm_id": "0004", "approved": false}, {"confirm_id": "0005", "approved": true, "always": true}]
     },
     "ClientState": {
       "x-events": ["client.state"], "x-direction": "client-to-brain", "x-swift": "ClientState",

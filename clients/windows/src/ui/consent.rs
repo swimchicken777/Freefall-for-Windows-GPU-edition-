@@ -39,15 +39,33 @@ pub enum ConsentKind {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum ModalHit {
     Approve,
+    /// Allow this one and stop asking from now on.
+    Always,
     Deny,
     StopAll,
+}
+
+/// How a modal ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Answer {
+    Approve,
+    /// Approve, and stop asking before risky actions (the Safety switch).
+    Always,
+    Deny,
+    StopAll,
+}
+
+impl Answer {
+    pub fn approved(self) -> bool {
+        matches!(self, Answer::Approve | Answer::Always)
+    }
 }
 
 struct ModalData {
     kind: ConsentKind,
     hovered: Option<ModalHit>,
     hits: HitList<ModalHit>,
-    on_result: Box<dyn FnMut(bool, bool)>, // (approved, stop_all)
+    on_result: Box<dyn FnMut(Answer)>,
 }
 
 thread_local! {
@@ -55,19 +73,19 @@ thread_local! {
     static MODAL_HWND: RefCell<Option<HWND>> = const { RefCell::new(None) };
 }
 
-pub fn show_drive_consent(on_result: impl FnMut(bool, bool) + 'static) {
-    open_modal(ConsentKind::DriveEnable, on_result);
+pub fn show_drive_consent(mut on_result: impl FnMut(bool, bool) + 'static) {
+    open_modal(ConsentKind::DriveEnable, move |a| on_result(a.approved(), a == Answer::StopAll));
 }
 
-pub fn show_confirmations_off(on_result: impl FnMut(bool, bool) + 'static) {
-    open_modal(ConsentKind::ConfirmationsOff, on_result);
+pub fn show_confirmations_off(mut on_result: impl FnMut(bool, bool) + 'static) {
+    open_modal(ConsentKind::ConfirmationsOff, move |a| on_result(a.approved(), a == Answer::StopAll));
 }
 
 pub fn show_confirm_modal(
     confirm_id: String,
     summary: String,
     countdown_s: f64,
-    on_result: impl FnMut(bool, bool) + 'static,
+    on_result: impl FnMut(Answer) + 'static,
 ) {
     open_modal(
         ConsentKind::SafetyAction {
@@ -91,7 +109,7 @@ pub fn close_modal() {
     MODAL.with(|m| *m.borrow_mut() = None);
 }
 
-fn open_modal(kind: ConsentKind, on_result: impl FnMut(bool, bool) + 'static) {
+fn open_modal(kind: ConsentKind, on_result: impl FnMut(Answer) + 'static) {
     close_modal();
     MODAL.with(|m| {
         *m.borrow_mut() = Some(ModalData {
@@ -114,7 +132,7 @@ fn open_modal(kind: ConsentKind, on_result: impl FnMut(bool, bool) + 'static) {
         let style = WS_POPUP | WS_CAPTION | WS_SYSMENU | WS_VISIBLE;
         // Never takes the keyboard: the action being confirmed must still land in the app the user was in.
         let ex = WS_EX_TOPMOST | WS_EX_NOACTIVATE;
-        let (w, h) = window_outer_size(450, 215, style, ex);
+        let (w, h) = window_outer_size(520, 215, style, ex);
         let wa = work_area();
         let px = wa.left + ((wa.right - wa.left) - w).max(0) / 2;
         let py = wa.top + ((wa.bottom - wa.top) - h).max(0) / 2;
@@ -250,6 +268,13 @@ fn paint_modal(canvas: &Canvas, w: f32, h: f32, dark: bool) {
         );
         data.hits.push(w - 236.0, by, 104.0, 28.0, ModalHit::Deny);
 
+        // A risky action only: allow it and stop asking from now on. The
+        // same as the Safety switch in Settings, where it can be turned back on.
+        if matches!(data.kind, ConsentKind::SafetyAction { .. }) {
+            paint_secondary_button(canvas, 124.0, by, 152.0, 28.0, "Always allow", data.hovered == Some(ModalHit::Always), dark);
+            data.hits.push(124.0, by, 152.0, 28.0, ModalHit::Always);
+        }
+
         paint_primary_button(
             canvas,
             w - 124.0,
@@ -264,11 +289,11 @@ fn paint_modal(canvas: &Canvas, w: f32, h: f32, dark: bool) {
     });
 }
 
-fn finish_modal(approved: bool, stop_all: bool) {
+fn finish_modal(answer: Answer) {
     // 0.5 s settle window against agent-injected key/click events
     let settle_blocked = MODAL.with(|cell| {
         let borrow = cell.borrow();
-        if !approved {
+        if !answer.approved() {
             return false;
         }
         if let Some(ModalData {
@@ -296,7 +321,7 @@ fn finish_modal(approved: bool, stop_all: bool) {
         }
     }
     if let Some(ref mut data) = cb {
-        (data.on_result)(approved, stop_all);
+        (data.on_result)(answer);
     }
 }
 
@@ -319,7 +344,7 @@ extern "system" fn modal_wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: L
                 }
             });
             if expired {
-                finish_modal(false, false);
+                finish_modal(Answer::Deny);
                 return LRESULT(0);
             }
             unsafe {
@@ -353,9 +378,10 @@ extern "system" fn modal_wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: L
             let y = ((lparam.0 >> 16) & 0xFFFF) as i16 as f32;
             let hit = MODAL.with(|cell| cell.borrow().as_ref().and_then(|d| d.hits.hit(x, y)));
             match hit {
-                Some(ModalHit::Approve) => finish_modal(true, false),
-                Some(ModalHit::Deny) => finish_modal(false, false),
-                Some(ModalHit::StopAll) => finish_modal(false, true),
+                Some(ModalHit::Approve) => finish_modal(Answer::Approve),
+                Some(ModalHit::Always) => finish_modal(Answer::Always),
+                Some(ModalHit::Deny) => finish_modal(Answer::Deny),
+                Some(ModalHit::StopAll) => finish_modal(Answer::StopAll),
                 None => {}
             }
             LRESULT(0)
@@ -363,7 +389,7 @@ extern "system" fn modal_wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: L
         WM_KEYDOWN => {
             if wparam.0 == 0x1B {
                 // Esc denies
-                finish_modal(false, false);
+                finish_modal(Answer::Deny);
                 return LRESULT(0);
             }
             LRESULT(0)
@@ -394,7 +420,7 @@ extern "system" fn modal_wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: L
                 *h.borrow_mut() = None;
             });
             if let Some(mut data) = cb {
-                (data.on_result)(false, false);
+                (data.on_result)(Answer::Deny);
             }
             LRESULT(0)
         }

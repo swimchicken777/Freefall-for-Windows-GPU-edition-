@@ -62,7 +62,8 @@ pub enum UiToBridge {
     Disconnect,
     Ask { text: String, replay: bool },
     AudioPcm(Vec<u8>),
-    ConfirmReply { confirm_id: String, approved: bool },
+    /// `always`: with `approved`, stop asking from now on.
+    ConfirmReply { confirm_id: String, approved: bool, always: bool },
     Stop { scope: NackScope },
     SetLive { on: bool, provider: String, speak: bool },
     DrawFeedback(DrawEvent),
@@ -1057,12 +1058,18 @@ fn worker_loop(rx: Receiver<UiToBridge>, inbox: Arc<Mutex<VecDeque<BridgeToUi>>>
                         let _ = s.send_json(ev::INPUT_AUDIO_END, &json!({}));
                     }
                 }
-                UiToBridge::ConfirmReply { confirm_id, approved } => {
+                UiToBridge::ConfirmReply { confirm_id, approved, always } => {
                     if let Some(ref mut s) = active {
                         // Answered: a moment more, for the pointer leaving the
                         // button and the click being let go.
                         s.confirm_grace_until = Some(Instant::now() + Duration::from_millis(1500));
-                        let _ = s.send_json(ev::CONFIRM_REPLY, &ConfirmReply { confirm_id, approved });
+                        if approved && always {
+                            // The brain stops asking now; the next session.create says the same.
+                            s.cfg.confirm_risky = false;
+                            let _ = s.send_json(ev::CONFIRM_REPLY, &json!({"confirm_id": confirm_id, "approved": true, "always": true}));
+                        } else {
+                            let _ = s.send_json(ev::CONFIRM_REPLY, &ConfirmReply { confirm_id, approved });
+                        }
                     }
                 }
                 UiToBridge::Stop { scope } => {
