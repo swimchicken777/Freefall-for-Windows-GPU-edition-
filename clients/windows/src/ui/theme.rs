@@ -68,10 +68,12 @@ impl DynamicColor {
 pub mod palette {
     use super::DynamicColor;
 
-    pub const CANOPY: DynamicColor = DynamicColor::new(0xFF6233, 0xFF7246);
-    pub const CANOPY_HI: DynamicColor = DynamicColor::new(0xFF8F61, 0xFF9C73);
-    pub const CANOPY_DEEP: DynamicColor = DynamicColor::new(0xE34A1C, 0xF0582B);
-    pub const CANOPY_SOFT: DynamicColor = DynamicColor::alpha(0xFF6233, 0xFF7246, 0.12, 0.16);
+    // The accent is this edition's teal, the colour of its mark
+    // (assets/windows-gpu-logo-*.svg), a little deeper so white text reads on it.
+    pub const CANOPY: DynamicColor = DynamicColor::new(0x12A594, 0x1FB8A3);
+    pub const CANOPY_HI: DynamicColor = DynamicColor::new(0x3CCDBB, 0x4FDCC9);
+    pub const CANOPY_DEEP: DynamicColor = DynamicColor::new(0x0B7F76, 0x0E9486);
+    pub const CANOPY_SOFT: DynamicColor = DynamicColor::alpha(0x12A594, 0x1FB8A3, 0.12, 0.16);
     pub const SKY: DynamicColor = DynamicColor::new(0x5E9BFF, 0x7EAFFF);
     pub const HOLD: DynamicColor = DynamicColor::new(0xF2A600, 0xFFBB2E);
     pub const HOLD_DEEP: DynamicColor = DynamicColor::new(0xD48A00, 0xE8A010);
