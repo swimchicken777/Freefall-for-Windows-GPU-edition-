@@ -42,7 +42,6 @@ enum ModalHit {
     /// Allow this one and stop asking from now on.
     Always,
     Deny,
-    StopAll,
 }
 
 /// How a modal ended.
@@ -52,7 +51,6 @@ pub enum Answer {
     /// Approve, and stop asking before risky actions (the Safety switch).
     Always,
     Deny,
-    StopAll,
 }
 
 impl Answer {
@@ -74,11 +72,11 @@ thread_local! {
 }
 
 pub fn show_drive_consent(mut on_result: impl FnMut(bool, bool) + 'static) {
-    open_modal(ConsentKind::DriveEnable, move |a| on_result(a.approved(), a == Answer::StopAll));
+    open_modal(ConsentKind::DriveEnable, move |a| on_result(a.approved(), false));
 }
 
 pub fn show_confirmations_off(mut on_result: impl FnMut(bool, bool) + 'static) {
-    open_modal(ConsentKind::ConfirmationsOff, move |a| on_result(a.approved(), a == Answer::StopAll));
+    open_modal(ConsentKind::ConfirmationsOff, move |a| on_result(a.approved(), false));
 }
 
 pub fn show_confirm_modal(
@@ -132,7 +130,7 @@ fn open_modal(kind: ConsentKind, on_result: impl FnMut(Answer) + 'static) {
         let style = WS_POPUP | WS_CAPTION | WS_SYSMENU | WS_VISIBLE;
         // Never takes the keyboard: the action being confirmed must still land in the app the user was in.
         let ex = WS_EX_TOPMOST | WS_EX_NOACTIVATE;
-        let (w, h) = window_outer_size(520, 215, style, ex);
+        let (w, h) = window_outer_size(450, 215, style, ex);
         let wa = work_area();
         let px = wa.left + ((wa.right - wa.left) - w).max(0) / 2;
         let py = wa.top + ((wa.bottom - wa.top) - h).max(0) / 2;
@@ -202,7 +200,7 @@ fn paint_modal(canvas: &Canvas, w: f32, h: f32, dark: bool) {
                 (
                     "Confirm action",
                     summary.as_str(),
-                    "Allow Now",
+                    "Just this once",
                     "Cancel",
                     Some(rem),
                 )
@@ -253,39 +251,24 @@ fn paint_modal(canvas: &Canvas, w: f32, h: f32, dark: bool) {
         );
 
         let by = h - 46.0;
-        paint_secondary_button(canvas, 20.0, by, 96.0, 28.0, "Stop All", data.hovered == Some(ModalHit::StopAll), dark);
-        data.hits.push(20.0, by, 96.0, 28.0, ModalHit::StopAll);
-
-        paint_secondary_button(
-            canvas,
-            w - 236.0,
-            by,
-            104.0,
-            28.0,
-            deny_lbl,
-            data.hovered == Some(ModalHit::Deny),
-            dark,
-        );
-        data.hits.push(w - 236.0, by, 104.0, 28.0, ModalHit::Deny);
-
-        // A risky action only: allow it and stop asking from now on. The
-        // same as the Safety switch in Settings, where it can be turned back on.
         if matches!(data.kind, ConsentKind::SafetyAction { .. }) {
-            paint_secondary_button(canvas, 124.0, by, 152.0, 28.0, "Always allow", data.hovered == Some(ModalHit::Always), dark);
-            data.hits.push(124.0, by, 152.0, 28.0, ModalHit::Always);
+            // A risky action, left to right: not this one, this one only,
+            // this one and every later one (the Safety switch in Settings
+            // goes off, and can be turned back on there).
+            let bw = (w - 40.0 - 16.0) / 3.0;
+            let (x1, x2, x3) = (20.0, 20.0 + bw + 8.0, 20.0 + 2.0 * (bw + 8.0));
+            paint_secondary_button(canvas, x1, by, bw, 28.0, deny_lbl, data.hovered == Some(ModalHit::Deny), dark);
+            data.hits.push(x1, by, bw, 28.0, ModalHit::Deny);
+            paint_primary_button(canvas, x2, by, bw, 28.0, approve_lbl, data.hovered == Some(ModalHit::Approve), dark);
+            data.hits.push(x2, by, bw, 28.0, ModalHit::Approve);
+            paint_secondary_button(canvas, x3, by, bw, 28.0, "Always allow", data.hovered == Some(ModalHit::Always), dark);
+            data.hits.push(x3, by, bw, 28.0, ModalHit::Always);
+        } else {
+            paint_secondary_button(canvas, w - 236.0, by, 104.0, 28.0, deny_lbl, data.hovered == Some(ModalHit::Deny), dark);
+            data.hits.push(w - 236.0, by, 104.0, 28.0, ModalHit::Deny);
+            paint_primary_button(canvas, w - 124.0, by, 104.0, 28.0, approve_lbl, data.hovered == Some(ModalHit::Approve), dark);
+            data.hits.push(w - 124.0, by, 104.0, 28.0, ModalHit::Approve);
         }
-
-        paint_primary_button(
-            canvas,
-            w - 124.0,
-            by,
-            104.0,
-            28.0,
-            approve_lbl,
-            data.hovered == Some(ModalHit::Approve),
-            dark,
-        );
-        data.hits.push(w - 124.0, by, 104.0, 28.0, ModalHit::Approve);
     });
 }
 
@@ -381,7 +364,6 @@ extern "system" fn modal_wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: L
                 Some(ModalHit::Approve) => finish_modal(Answer::Approve),
                 Some(ModalHit::Always) => finish_modal(Answer::Always),
                 Some(ModalHit::Deny) => finish_modal(Answer::Deny),
-                Some(ModalHit::StopAll) => finish_modal(Answer::StopAll),
                 None => {}
             }
             LRESULT(0)

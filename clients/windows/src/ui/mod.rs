@@ -117,6 +117,8 @@ pub fn run_ui() -> i32 {
             2
         } else if args.iter().any(|a| a == "--settings") {
             3
+        } else if args.iter().any(|a| a == "--preview-confirm") {
+            4
         } else {
             0
         };
@@ -931,7 +933,7 @@ fn process_bridge_events() {
                 });
                 let cid = confirm_id.clone();
                 show_confirm_modal(confirm_id, summary, countdown_s, move |answer| {
-                    let (approved, stop_all) = (answer.approved(), answer == consent::Answer::StopAll);
+                    let (approved, stop_all) = (answer.approved(), false);
                     let always = answer == consent::Answer::Always;
                     APP.with(|c| {
                         if let Some(ref mut ctrl) = *c.borrow_mut() {
@@ -1157,6 +1159,14 @@ extern "system" fn host_wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LP
                 1 => trigger_settings_tab(Some(SettingsTab::BrainKeys)),
                 2 => trigger_settings_tab(Some(SettingsTab::VoiceShortcuts)),
                 3 => trigger_settings(),
+                // `--preview-confirm`: the confirmation window as it looks,
+                // with nothing behind it. No button does anything.
+                4 => show_confirm_modal(
+                    "preview".into(),
+                    "Preview only: press enter would send the message in LINE. No button here does anything.".into(),
+                    60.0,
+                    |_| {},
+                ),
                 _ => show_popover(),
             }
             LRESULT(0)
