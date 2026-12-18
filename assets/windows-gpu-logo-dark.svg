@@ -1,22 +1,22 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="640" height="150" viewBox="0 0 640 150" role="img" aria-label="Freefall for Windows, GPU edition">
   <defs>
     <radialGradient id="orb" cx="38%" cy="32%" r="75%">
-      <stop offset="0" stop-color="#7ff5e3"/>
-      <stop offset="0.45" stop-color="#22c7b0"/>
-      <stop offset="1" stop-color="#0b7f76"/>
+      <stop offset="0" stop-color="#ffb89a"/>
+      <stop offset="0.45" stop-color="#ff7246"/>
+      <stop offset="1" stop-color="#e34a1c"/>
     </radialGradient>
     <radialGradient id="halo" cx="50%" cy="50%" r="50%">
-      <stop offset="0.55" stop-color="#22c7b0" stop-opacity="0.35"/>
-      <stop offset="1" stop-color="#22c7b0" stop-opacity="0"/>
+      <stop offset="0.55" stop-color="#ff7246" stop-opacity="0.35"/>
+      <stop offset="1" stop-color="#ff7246" stop-opacity="0"/>
     </radialGradient>
   </defs>
   <circle cx="75" cy="75" r="66" fill="url(#halo)"/>
   <circle cx="75" cy="75" r="40" fill="url(#orb)"/>
-  <path d="M 75 23 A 52 52 0 0 1 127 75" fill="none" stroke="#7ff5e3" stroke-width="5" stroke-linecap="round" opacity="0.9"/>
+  <path d="M 75 23 A 52 52 0 0 1 127 75" fill="none" stroke="#ffb89a" stroke-width="5" stroke-linecap="round" opacity="0.9"/>
   <ellipse cx="62" cy="59" rx="13" ry="8" fill="#ffffff" opacity="0.55" transform="rotate(-30 62 59)"/>
   <text x="150" y="80" font-family="Segoe UI, Inter, Helvetica, Arial, sans-serif" font-size="58" font-weight="700" fill="#f2f5f7" letter-spacing="-1">Freefall</text>
   <text x="152" y="118" font-family="Segoe UI, Inter, Helvetica, Arial, sans-serif" font-size="24" font-weight="400" fill="#aab4bd">for Windows</text>
-  <rect x="296" y="96" width="132" height="30" rx="15" fill="#22c7b0" opacity="0.18"/>
-  <rect x="296.75" y="96.75" width="130.5" height="28.5" rx="14.25" fill="none" stroke="#22c7b0" stroke-width="1.5"/>
-  <text x="362" y="117" text-anchor="middle" font-family="Segoe UI, Inter, Helvetica, Arial, sans-serif" font-size="15" font-weight="700" fill="#22c7b0" letter-spacing="1.5">GPU EDITION</text>
+  <rect x="296" y="96" width="132" height="30" rx="15" fill="#ff7246" opacity="0.18"/>
+  <rect x="296.75" y="96.75" width="130.5" height="28.5" rx="14.25" fill="none" stroke="#ff7246" stroke-width="1.5"/>
+  <text x="362" y="117" text-anchor="middle" font-family="Segoe UI, Inter, Helvetica, Arial, sans-serif" font-size="15" font-weight="700" fill="#ff7246" letter-spacing="1.5">GPU EDITION</text>
 </svg>

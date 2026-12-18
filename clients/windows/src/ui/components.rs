@@ -58,7 +58,7 @@ pub const APP_NAME: &str = "Freefall for Windows (GPU edition)";
 /// its logo (assets/windows-gpu-logo-*.svg, and packaging/freefall.ico).
 pub fn paint_drop_mark(canvas: &Canvas, x: f32, y: f32, size: f32, _dark: bool) {
     let rgb = |r: u8, g: u8, b: u8| Rgba { r: r as f32 / 255.0, g: g as f32 / 255.0, b: b as f32 / 255.0, a: 1.0 };
-    let (deep, mid, hi) = (rgb(0x0B, 0x7F, 0x76), rgb(0x22, 0xC7, 0xB0), rgb(0x7F, 0xF5, 0xE3));
+    let (deep, mid, hi) = (rgb(0xE3, 0x4A, 0x1C), rgb(0xFF, 0x72, 0x46), rgb(0xFF, 0xB8, 0x9A));
     let (cx, cy) = (x + size / 2.0, y + size / 2.0);
     let r = size * 0.36;
     // The orb: dark rim, the body, a lighter side towards the light.
