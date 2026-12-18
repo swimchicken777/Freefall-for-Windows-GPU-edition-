@@ -177,6 +177,8 @@ enum SetHit {
     ToggleAdvanced,
     ToggleVoiceMenu(VoiceMenu),
     ToggleVoiceAdvanced,
+    ToggleProviderMenu,
+    DeciderType,
 }
 
 /// The two choosers on the Voice page; one is open at a time.
@@ -333,6 +335,10 @@ struct SettingsUi {
     local_installed: [bool; 2],
     local_tier: local_model::Tier,
     advanced: bool,
+    /// Models page: the provider chooser is open.
+    provider_menu: bool,
+    /// Models page: the decision model's field is showing ("Type one").
+    decider_typing: bool,
     voice_menu: Option<VoiceMenu>,
     voice_adv: bool,
     recorder: ShortcutRecorder,
@@ -506,6 +512,8 @@ pub fn open_settings_at(settings: Settings, initial_tab: Option<SettingsTab>, cb
                     local_installed: local_model::installed_tiers(),
                     local_tier: local_model::Tier::Fast,
                     advanced: false,
+                    provider_menu: false,
+                    decider_typing: false,
                     voice_menu: None,
                     voice_adv: false,
                     recorder: ShortcutRecorder::default(),
@@ -658,17 +666,19 @@ fn sync_child_controls(st: &SettingsUi) {
             let _ = ShowWindow(eh, if vis { SW_SHOW } else { SW_HIDE });
         };
         // Card 1 in BrainKeys starts at y=44
-        let (model_y, keys_y, adv_y) = models_layout(st.advanced);
-        let (model_y, keys_y, adv_y) = (model_y as i32, keys_y as i32, adv_y as i32);
+        let ml = models_layout(st.provider_menu);
+        let (model_y, keys_y, adv_y) = (ml.model_y as i32, ml.keys_y as i32, ml.adv_y as i32);
         let adv = is_brain && st.advanced;
+        // The decision model's field shows only while one is typed in.
+        let typing = is_brain && (st.decider_typing || st.settings.decider_manual);
         move_edit(st.model_edit, x + 98, model_y + 3, rw - 194, 22, is_brain);
-        move_edit(st.decider_edit, x + 98 + 82, model_y + 37, rw - 194 - 82, 22, is_brain);
+        move_edit(st.decider_edit, x + 282, model_y + 37, rw - 282 - 94, 22, typing);
         move_edit(st.url_edit, x + 98, adv_y + 39, rw - 258, 22, adv);
         move_edit(st.brain_edit, x + 98, adv_y + 71, rw - 194, 22, adv);
 
         // Card 2 in BrainKeys starts at y=230
-        move_edit(st.custom_env_edit, x + 132, keys_y + 93, 200, 22, show_custom_env);
-        move_edit(st.key_edit, x + 16, keys_y + 129, rw - 254, 24, is_brain);
+        move_edit(st.custom_env_edit, x + 132, keys_y + 59, 200, 20, show_custom_env);
+        move_edit(st.key_edit, x + 16, keys_y + 91, rw - 254, 24, is_brain);
 
         // VoiceShortcuts edits: all three sit under Advanced.
         let vl = voice_layout(st.voice_menu, st.voice_adv, show_tts_url);
@@ -683,12 +693,53 @@ fn sync_child_controls(st: &SettingsUi) {
     }
 }
 
-/// Where the moving parts of the Models page sit: the model field, the keys
-/// card and the Advanced line. Shared by painting and by the edit boxes.
-fn models_layout(advanced: bool) -> (f32, f32, f32) {
-    let model_y = if advanced { 228.0 } else { 200.0 };
+/// The cloud providers of the Models page's chooser: (spec picked, name shown).
+const MODEL_PRESETS: &[(&str, &str)] = &[
+    ("openrouter:anthropic/claude-haiku-5.5", "OpenRouter"),
+    ("openai:gpt-5.4", "OpenAI"),
+    ("anthropic:claude-sonnet-4-6", "Anthropic"),
+    ("gemini:gemini-3.5-flash-lite", "Gemini"),
+    ("deepseek:deepseek-chat", "DeepSeek"),
+    ("vercel:anthropic/claude-sonnet-4", "Vercel AI"),
+    ("ollama:freefall-planner", "Ollama"),
+    ("lmstudio:qwen2.5-vl-7b-instruct", "LM Studio"),
+    ("openai-compatible:gpt-4o", "Custom URL"),
+    ("fake:demo", "Demo"),
+];
+
+/// Where the moving parts of the Models page sit. Shared by painting and by
+/// the edit boxes. The open provider chooser pushes everything under it down.
+struct ModelsLayout {
+    pick_y: f32,
+    model_y: f32,
+    keys_y: f32,
+    local_y: f32,
+    adv_y: f32,
+}
+
+fn models_layout(menu_open: bool) -> ModelsLayout {
+    let list = if menu_open { 4.0 + MODEL_PRESETS.len() as f32 * VOICE_OPTION_H } else { 0.0 };
+    let pick_y = 78.0;
+    let model_y = pick_y + 36.0 + list;
     let keys_y = model_y + 78.0; // the model line, then the "Checked by" line
-    (model_y, keys_y, keys_y + 196.0)
+    let local_y = keys_y + 154.0;
+    ModelsLayout { pick_y, model_y, keys_y, local_y, adv_y: local_y + 90.0 }
+}
+
+/// A key vendor's name as the Models page shows it.
+fn vendor_name(vendor: &str) -> &str {
+    match vendor {
+        "openai" => "OpenAI",
+        "anthropic" => "Anthropic",
+        "gemini" => "Gemini",
+        "openrouter" => "OpenRouter",
+        "groq" => "Groq",
+        "deepseek" => "DeepSeek",
+        "vercel" => "Vercel AI",
+        "openai-compatible" => "Custom URL",
+        "deepgram" => "Deepgram",
+        other => other,
+    }
 }
 
 fn paint_edit_frame(canvas: &Canvas, x: f32, y: f32, w: f32, h: f32, dark: bool) {
@@ -782,16 +833,172 @@ fn paint_settings(canvas: &Canvas, w: f32, h: f32) {
                     canvas.draw_text(label, px + 4.0, py, pw - 8.0, 24.0, TypeStyle::Caption, palette::INK.resolve(dark), AlignH::Center, AlignV::Center, false);
                 };
 
-                // Card 1: open models on this PC (y=46..128)
+                let ink = palette::INK.resolve(dark);
+                let ink2 = palette::INK2.resolve(dark);
+                let l = models_layout(st.provider_menu);
+                let (cur_v, _) = split_provider_spec(&st.settings.provider);
                 let local_on = local_model::Tier::ALL.iter().any(|t| st.settings.provider == t.provider());
-                card(46.0, 82.0, local_on);
-                canvas.draw_text("Run on this PC", x + 12.0, 52.0, 300.0, 20.0, TypeStyle::Headline, palette::INK.resolve(dark), AlignH::Left, AlignV::Center, false);
+                let plan_on = cur_v == "chatgpt";
+
+                // Card 1: the model. One chooser for the provider, the model's
+                // name, and what checks it.
+                card(46.0, l.model_y + 70.0 - 46.0, false);
+                canvas.draw_text("Cloud model", x + 12.0, 52.0, 150.0, 20.0, TypeStyle::Headline, ink, AlignH::Left, AlignV::Center, false);
+                // The ChatGPT plan (no API key), as upstream: offered only when
+                // the Codex CLI is installed, and says so when it is not signed in.
+                match chatgpt_plan::state() {
+                    CodexSignIn::SignedIn => {
+                        let lbl = if plan_on { "✓ In use: ChatGPT plan" } else { "Use my ChatGPT plan" };
+                        paint_secondary_button(canvas, x + rw - 212.0, 50.0, 200.0, 24.0, lbl, st.hovered == Some(SetHit::UseChatGptPlan), dark);
+                        st.hits.push(x + rw - 212.0, 50.0, 200.0, 24.0, SetHit::UseChatGptPlan);
+                    }
+                    state @ (CodexSignIn::NotSignedIn | CodexSignIn::ApiKey) => {
+                        let why = if state == CodexSignIn::ApiKey {
+                            "ChatGPT plan: Codex is signed in with an API key"
+                        } else {
+                            "ChatGPT plan: run codex login first"
+                        };
+                        canvas.draw_text(why, x + 150.0, 50.0, rw - 150.0 - 118.0, 24.0, TypeStyle::Caption, ink2, AlignH::Right, AlignV::Center, false);
+                        paint_secondary_button(canvas, x + rw - 112.0, 50.0, 100.0, 24.0, "Check again", st.hovered == Some(SetHit::RefreshClis), dark);
+                        st.hits.push(x + rw - 112.0, 50.0, 100.0, 24.0, SetHit::RefreshClis);
+                    }
+                    CodexSignIn::NotInstalled | CodexSignIn::Unknown => {}
+                }
+                canvas.draw_text("Provider", x + 12.0, l.pick_y, 82.0, 28.0, TypeStyle::Caption, ink2, AlignH::Left, AlignV::Center, false);
+                let now = if plan_on {
+                    "ChatGPT plan"
+                } else if local_on {
+                    "On this PC"
+                } else {
+                    MODEL_PRESETS.iter().find(|(spec, _)| split_provider_spec(spec).0 == cur_v).map(|(_, n)| *n).unwrap_or(cur_v)
+                };
+                let (px, pw) = (x + 94.0, rw - 106.0);
+                let open = st.provider_menu;
+                let hov = st.hovered == Some(SetHit::ToggleProviderMenu);
+                canvas.fill_round_rect(px, l.pick_y, pw, 28.0, 6.0, palette::SURFACE.resolve(dark).with_alpha(if hov || open { 1.0 } else { 0.75 }));
+                canvas.stroke_round_rect(px, l.pick_y, pw, 28.0, 6.0, if open { palette::CANOPY.resolve(dark) } else { palette::HAIRLINE.resolve(dark) }, if open { 1.25 } else { 0.75 });
+                canvas.draw_text(now, px + 10.0, l.pick_y, pw - 40.0, 28.0, TypeStyle::Body, ink, AlignH::Left, AlignV::Center, false);
+                canvas.draw_text(if open { "▴" } else { "▾" }, px + pw - 28.0, l.pick_y, 20.0, 28.0, TypeStyle::Body, ink2, AlignH::Center, AlignV::Center, false);
+                st.hits.push(px, l.pick_y, pw, 28.0, SetHit::ToggleProviderMenu);
+                if open {
+                    for (i, (spec, name)) in MODEL_PRESETS.iter().enumerate() {
+                        let oy = l.pick_y + 32.0 + i as f32 * VOICE_OPTION_H;
+                        let hit = SetHit::SelectPreset((*spec).into());
+                        let active = split_provider_spec(spec).0 == cur_v;
+                        let hov = st.hovered == Some(hit.clone());
+                        if active || hov {
+                            let fill = if active { palette::CANOPY_SOFT.resolve(dark) } else { palette::SURFACE.resolve(dark) };
+                            canvas.fill_round_rect(px, oy, pw, VOICE_OPTION_H - 2.0, 6.0, fill);
+                        }
+                        canvas.draw_text(name, px + 10.0, oy, pw - 20.0, VOICE_OPTION_H - 2.0, TypeStyle::Callout, ink, AlignH::Left, AlignV::Center, false);
+                        st.hits.push(px, oy, pw, VOICE_OPTION_H - 2.0, hit);
+                    }
+                }
+                let model_y = l.model_y;
+                canvas.draw_text("Model", x + 12.0, model_y - 1.0, 82.0, 30.0, TypeStyle::Caption, ink2, AlignH::Left, AlignV::Center, false);
+                paint_edit_frame(canvas, x + 94.0, model_y, rw - 186.0, 28.0, dark);
+                // The page's one main action.
+                paint_primary_button(canvas, x + rw - 84.0, model_y + 1.0, 72.0, 26.0, "Apply", st.hovered == Some(SetHit::ApplyModelSpec), dark);
+                st.hits.push(x + rw - 84.0, model_y + 1.0, 72.0, 26.0, SetHit::ApplyModelSpec);
+                // The decision model: checks each risky step and whether the task
+                // is done. Automatic says which one it is; "Type one" shows a field.
+                let dy = model_y + 36.0;
+                let typing = st.decider_typing || st.settings.decider_manual;
+                canvas.draw_text("Checked by", x + 12.0, dy, 82.0, 24.0, TypeStyle::Caption, ink2, AlignH::Left, AlignV::Center, false);
+                chip(x + 94.0, dy, 76.0, "Auto", !typing, st.hovered == Some(SetHit::SetDecider(0)));
+                st.hits.push(x + 94.0, dy, 76.0, 24.0, SetHit::SetDecider(0));
+                chip(x + 176.0, dy, 96.0, "Type one", typing, st.hovered == Some(SetHit::DeciderType));
+                st.hits.push(x + 176.0, dy, 96.0, 24.0, SetHit::DeciderType);
+                if typing {
+                    paint_edit_frame(canvas, x + 278.0, dy - 2.0, rw - 278.0 - 90.0, 28.0, dark);
+                    paint_secondary_button(canvas, x + rw - 84.0, dy - 1.0, 72.0, 26.0, "Apply", st.hovered == Some(SetHit::SetDecider(1)), dark);
+                    st.hits.push(x + rw - 84.0, dy - 1.0, 72.0, 26.0, SetHit::SetDecider(1));
+                } else {
+                    let d = st.settings.decider.strip_prefix("structured:").unwrap_or(&st.settings.decider);
+                    canvas.draw_text(d, x + 284.0, dy, rw - 296.0, 24.0, TypeStyle::Caption, ink2, AlignH::Left, AlignV::Center, false);
+                }
+
+                // Card 2: API keys. The chosen provider's key first, then the
+                // keys speech and Live use; one field for whichever is picked.
+                let k = l.keys_y;
+                card(k, 146.0, false);
+                let ks = KeyStore::default_store();
+                canvas.draw_text("API keys", x + 12.0, k + 6.0, 120.0, 20.0, TypeStyle::Headline, ink, AlignH::Left, AlignV::Center, false);
+                canvas.draw_text("Encrypted on this PC", x + rw - 212.0, k + 6.0, 200.0, 20.0, TypeStyle::Caption, palette::INK3.resolve(dark), AlignH::Right, AlignV::Center, false);
+                let mut vendors: Vec<&str> = Vec::new();
+                let own = vendor_for_provider(&st.settings.provider);
+                if KEY_ENVS.iter().any(|(v, _, _)| *v == own) {
+                    vendors.push(KEY_ENVS.iter().find(|(v, _, _)| *v == own).map(|(v, _, _)| *v).unwrap_or("openai"));
+                }
+                for v in ["openai", "gemini", "groq", "deepgram"] {
+                    if !vendors.contains(&v) {
+                        vendors.push(v);
+                    }
+                }
+                // A key picked some other way (the speech page's key button) shows too.
+                if let Some((v, _, _)) = KEY_ENVS.iter().find(|(v, _, _)| *v == st.selected_vendor) {
+                    if !vendors.contains(v) {
+                        vendors.push(v);
+                    }
+                }
+                vendors.push(CUSTOM_VENDOR_ID);
+                let n = vendors.len() as f32;
+                let kw = ((rw - 24.0 - (n - 1.0) * 6.0) / n).min(110.0);
+                for (i, vid) in vendors.iter().enumerate() {
+                    let kx = x + 12.0 + i as f32 * (kw + 6.0);
+                    let label = if *vid == CUSTOM_VENDOR_ID {
+                        super::i18n::tr("+ other").to_string()
+                    } else {
+                        let tag = match ks.source(vid) {
+                            Some("app") => " ✓",
+                            Some("env") => " •",
+                            _ => "",
+                        };
+                        format!("{}{tag}", vendor_name(vid))
+                    };
+                    chip(kx, k + 32.0, kw, &label, st.selected_vendor == *vid, st.hovered == Some(SetHit::SelectVendor((*vid).into())));
+                    st.hits.push(kx, k + 32.0, kw, 24.0, SetHit::SelectVendor((*vid).into()));
+                }
+
+                // One line under the chips: the custom name, a message, or the key's state.
+                if st.selected_vendor == CUSTOM_VENDOR_ID {
+                    canvas.draw_text("Variable name:", x + 12.0, k + 56.0, 114.0, 26.0, TypeStyle::Caption, ink, AlignH::Left, AlignV::Center, false);
+                    paint_edit_frame(canvas, x + 128.0, k + 56.0, 208.0, 26.0, dark);
+                } else {
+                    let (line, col) = if !st.key_note.is_empty() {
+                        (st.key_note.clone(), ink2)
+                    } else if !st.brain_note.is_empty() {
+                        (st.brain_note.clone(), ink2)
+                    } else {
+                        match ks.source(&st.selected_vendor) {
+                            Some("app") => (format!("{}: key saved", st.selected_vendor), palette::LANDED.resolve(dark)),
+                            Some("env") => (format!("{}: key taken from the Windows environment", st.selected_vendor), palette::LANDED.resolve(dark)),
+                            _ => (format!("{}: no key yet. Paste it below and press Save key.", st.selected_vendor), ink2),
+                        }
+                    };
+                    canvas.draw_text(&line, x + 12.0, k + 58.0, rw - 24.0, 24.0, TypeStyle::Caption, col, AlignH::Left, AlignV::Center, false);
+                }
+
+                paint_edit_frame(canvas, x + 12.0, k + 88.0, rw - 246.0, 30.0, dark);
+                let eye_lbl = if st.show_key { "Hide" } else { "Show" };
+                paint_secondary_button(canvas, x + rw - 226.0, k + 89.0, 56.0, 28.0, eye_lbl, st.hovered == Some(SetHit::ToggleShowKey), dark);
+                st.hits.push(x + rw - 226.0, k + 89.0, 56.0, 28.0, SetHit::ToggleShowKey);
+                paint_secondary_button(canvas, x + rw - 164.0, k + 89.0, 74.0, 28.0, "Save key", st.hovered == Some(SetHit::SaveKey), dark);
+                st.hits.push(x + rw - 164.0, k + 89.0, 74.0, 28.0, SetHit::SaveKey);
+                paint_secondary_button(canvas, x + rw - 84.0, k + 89.0, 72.0, 28.0, "Remove", st.hovered == Some(SetHit::RemoveKey), dark);
+                st.hits.push(x + rw - 84.0, k + 89.0, 72.0, 28.0, SetHit::RemoveKey);
+                canvas.draw_text("OpenAI: decisions and speech. Gemini: Live mode.", x + 12.0, k + 122.0, rw - 24.0, 18.0, TypeStyle::Caption, palette::INK3.resolve(dark), AlignH::Left, AlignV::Center, false);
+
+                // Card 3: open models on this PC. Experimental, so last and quiet.
+                let c = l.local_y;
+                card(c, 82.0, local_on);
+                canvas.draw_text("Run on this PC", x + 12.0, c + 6.0, 300.0, 20.0, TypeStyle::Headline, ink, AlignH::Left, AlignV::Center, false);
                 let (local_sub, local_col) = if st.local_note.is_empty() {
-                    (local_model::BLURB, palette::INK2.resolve(dark))
+                    (local_model::BLURB, ink2)
                 } else {
                     (st.local_note.as_str(), palette::LANDED.resolve(dark))
                 };
-                canvas.draw_text(local_sub, x + 12.0, 72.0, rw - 24.0, 18.0, TypeStyle::Caption, local_col, AlignH::Left, AlignV::Center, false);
+                canvas.draw_text(local_sub, x + 12.0, c + 26.0, rw - 24.0, 18.0, TypeStyle::Caption, local_col, AlignH::Left, AlignV::Center, false);
                 let bw = (rw - 24.0 - 8.0) / 2.0;
                 for (i, tier) in local_model::Tier::ALL.iter().enumerate() {
                     let bx = x + 12.0 + i as f32 * (bw + 8.0);
@@ -806,149 +1013,25 @@ fn paint_settings(canvas: &Canvas, w: f32, h: f32) {
                     } else {
                         format!("Install {} · {}", tier.label(), tier.size())
                     };
-                    let hov = st.hovered == Some(SetHit::UseLocalModel(*tier));
-                    if on || st.local_busy {
-                        paint_secondary_button(canvas, bx, 95.0, bw, 26.0, &label, hov, dark);
-                    } else {
-                        paint_primary_button(canvas, bx, 95.0, bw, 26.0, &label, hov, dark);
-                    }
-                    st.hits.push(bx, 95.0, bw, 26.0, SetHit::UseLocalModel(*tier));
+                    paint_secondary_button(canvas, bx, c + 49.0, bw, 26.0, &label, st.hovered == Some(SetHit::UseLocalModel(*tier)), dark);
+                    st.hits.push(bx, c + 49.0, bw, 26.0, SetHit::UseLocalModel(*tier));
                 }
-                // Card 2: a cloud model
-                let (model_y, keys_y, adv_y) = models_layout(st.advanced);
-                card(136.0, model_y + 70.0 - 136.0, false);
-                canvas.draw_text("Cloud model", x + 12.0, 142.0, 150.0, 20.0, TypeStyle::Headline, palette::INK.resolve(dark), AlignH::Left, AlignV::Center, false);
-                // The ChatGPT plan (no API key), as upstream: offered only when
-                // the Codex CLI is installed, and says so when it is not signed in.
-                let plan_on = split_provider_spec(&st.settings.provider).0 == "chatgpt";
-                match chatgpt_plan::state() {
-                    CodexSignIn::SignedIn => {
-                        let hov = st.hovered == Some(SetHit::UseChatGptPlan);
-                        if plan_on {
-                            paint_secondary_button(canvas, x + rw - 212.0, 140.0, 200.0, 24.0, "✓ In use: ChatGPT plan", hov, dark);
-                        } else {
-                            paint_primary_button(canvas, x + rw - 212.0, 140.0, 200.0, 24.0, "Use my ChatGPT plan", hov, dark);
-                        }
-                        st.hits.push(x + rw - 212.0, 140.0, 200.0, 24.0, SetHit::UseChatGptPlan);
-                    }
-                    state @ (CodexSignIn::NotSignedIn | CodexSignIn::ApiKey) => {
-                        let why = if state == CodexSignIn::ApiKey {
-                            "ChatGPT plan: Codex is signed in with an API key"
-                        } else {
-                            "ChatGPT plan: run codex login first"
-                        };
-                        canvas.draw_text(why, x + 150.0, 140.0, rw - 150.0 - 118.0, 24.0, TypeStyle::Caption, palette::INK2.resolve(dark), AlignH::Right, AlignV::Center, false);
-                        paint_secondary_button(canvas, x + rw - 112.0, 140.0, 100.0, 24.0, "Check again", st.hovered == Some(SetHit::RefreshClis), dark);
-                        st.hits.push(x + rw - 112.0, 140.0, 100.0, 24.0, SetHit::RefreshClis);
-                    }
-                    CodexSignIn::NotInstalled | CodexSignIn::Unknown => {}
-                }
-                let presets = [
-                    ("openrouter:anthropic/claude-haiku-5.5", "OpenRouter"),
-                    ("openai:gpt-5.4", "OpenAI"),
-                    ("anthropic:claude-sonnet-4-6", "Anthropic"),
-                    ("gemini:gemini-3.5-flash-lite", "Gemini"),
-                    ("deepseek:deepseek-chat", "DeepSeek"),
-                    ("vercel:anthropic/claude-sonnet-4", "Vercel AI"),
-                    ("ollama:freefall-planner", "Ollama"),
-                    ("lmstudio:qwen2.5-vl-7b-instruct", "LM Studio"),
-                    ("openai-compatible:gpt-4o", "Custom URL"),
-                    ("fake:demo", "Demo"),
-                ];
-                let (cur_v, _) = split_provider_spec(&st.settings.provider);
-                let pw = (rw - 24.0 - 4.0 * 6.0) / 5.0;
-                // The five common providers; the rest show with Advanced open.
-                let shown = if st.advanced { presets.len() } else { 5 };
-                for (i, (spec, lbl)) in presets.iter().take(shown).enumerate() {
-                    let px = x + 12.0 + (i % 5) as f32 * (pw + 6.0);
-                    let py = 168.0 + (i / 5) as f32 * 28.0;
-                    let (pv, _) = split_provider_spec(spec);
-                    chip(px, py, pw, lbl, cur_v == pv, st.hovered == Some(SetHit::SelectPreset((*spec).into())));
-                    st.hits.push(px, py, pw, 24.0, SetHit::SelectPreset((*spec).into()));
-                }
-                canvas.draw_text("Model", x + 12.0, model_y - 1.0, 82.0, 30.0, TypeStyle::Caption, palette::INK2.resolve(dark), AlignH::Left, AlignV::Center, false);
-                paint_edit_frame(canvas, x + 94.0, model_y, rw - 186.0, 28.0, dark);
-                paint_primary_button(canvas, x + rw - 84.0, model_y + 1.0, 72.0, 26.0, "Apply", st.hovered == Some(SetHit::ApplyModelSpec), dark);
-                st.hits.push(x + rw - 84.0, model_y + 1.0, 72.0, 26.0, SetHit::ApplyModelSpec);
-                // The decision model: checks each risky step and whether the task is done.
-                let dy = model_y + 36.0;
-                canvas.draw_text("Checked by", x + 12.0, dy, 82.0, 24.0, TypeStyle::Caption, palette::INK2.resolve(dark), AlignH::Left, AlignV::Center, false);
-                // Two ways only: automatic (the default), or the model typed in the field.
-                chip(x + 94.0, dy, 76.0, "Auto", !st.settings.decider_manual, st.hovered == Some(SetHit::SetDecider(0)));
-                st.hits.push(x + 94.0, dy, 76.0, 24.0, SetHit::SetDecider(0));
-                paint_edit_frame(canvas, x + 94.0 + 82.0, dy - 2.0, rw - 186.0 - 82.0, 28.0, dark);
-                paint_secondary_button(canvas, x + rw - 84.0, dy - 1.0, 72.0, 26.0, "Apply", st.hovered == Some(SetHit::SetDecider(1)), dark);
-                st.hits.push(x + rw - 84.0, dy - 1.0, 72.0, 26.0, SetHit::SetDecider(1));
-
-                // Card 3: API keys
-                let k = keys_y;
-                card(k, 186.0, false);
-                let ks = KeyStore::default_store();
-                canvas.draw_text("API keys", x + 12.0, k + 6.0, 120.0, 20.0, TypeStyle::Headline, palette::INK.resolve(dark), AlignH::Left, AlignV::Center, false);
-                canvas.draw_text("Encrypted on this PC", x + rw - 212.0, k + 6.0, 200.0, 20.0, TypeStyle::Caption, palette::INK3.resolve(dark), AlignH::Right, AlignV::Center, false);
-                let mut vendors: Vec<(&str, &str)> = KEY_ENVS.iter().map(|(v, _, _)| (*v, *v)).collect();
-                vendors.push((CUSTOM_VENDOR_ID, "+ other"));
-                let kw = (rw - 24.0 - 4.0 * 6.0) / 5.0;
-                for (i, (vid, lbl)) in vendors.iter().enumerate() {
-                    let kx = x + 12.0 + (i % 5) as f32 * (kw + 6.0);
-                    let ky = k + 32.0 + (i / 5) as f32 * 28.0;
-                    let tag = if *vid == CUSTOM_VENDOR_ID {
-                        ""
-                    } else {
-                        match ks.source(vid) {
-                            Some("app") => " ✓",
-                            Some("env") => " •env",
-                            _ => "",
-                        }
-                    };
-                    let short = if *vid == "openai-compatible" { "compatible" } else { lbl };
-                    chip(kx, ky, kw, &format!("{short}{tag}"), st.selected_vendor == *vid, st.hovered == Some(SetHit::SelectVendor((*vid).into())));
-                    st.hits.push(kx, ky, kw, 24.0, SetHit::SelectVendor((*vid).into()));
-                }
-
-                // One line under the chips: the custom name, a message, or the key's state.
-                if st.selected_vendor == CUSTOM_VENDOR_ID {
-                    canvas.draw_text("Variable name:", x + 12.0, k + 90.0, 114.0, 28.0, TypeStyle::Caption, palette::INK.resolve(dark), AlignH::Left, AlignV::Center, false);
-                    paint_edit_frame(canvas, x + 128.0, k + 90.0, 208.0, 28.0, dark);
-                } else {
-                    let (line, col) = if !st.key_note.is_empty() {
-                        (st.key_note.clone(), palette::INK2.resolve(dark))
-                    } else if !st.brain_note.is_empty() {
-                        (st.brain_note.clone(), palette::INK2.resolve(dark))
-                    } else {
-                        match ks.source(&st.selected_vendor) {
-                            Some("app") => (format!("{}: key saved", st.selected_vendor), palette::LANDED.resolve(dark)),
-                            Some("env") => (format!("{}: key taken from the Windows environment", st.selected_vendor), palette::LANDED.resolve(dark)),
-                            _ => (format!("{}: no key yet. Paste it below and press Save key.", st.selected_vendor), palette::INK2.resolve(dark)),
-                        }
-                    };
-                    canvas.draw_text(&line, x + 12.0, k + 92.0, rw - 24.0, 24.0, TypeStyle::Caption, col, AlignH::Left, AlignV::Center, false);
-                }
-
-                paint_edit_frame(canvas, x + 12.0, k + 126.0, rw - 246.0, 30.0, dark);
-                let eye_lbl = if st.show_key { "Hide" } else { "Show" };
-                paint_secondary_button(canvas, x + rw - 226.0, k + 127.0, 56.0, 28.0, eye_lbl, st.hovered == Some(SetHit::ToggleShowKey), dark);
-                st.hits.push(x + rw - 226.0, k + 127.0, 56.0, 28.0, SetHit::ToggleShowKey);
-                paint_primary_button(canvas, x + rw - 164.0, k + 127.0, 74.0, 28.0, "Save key", st.hovered == Some(SetHit::SaveKey), dark);
-                st.hits.push(x + rw - 164.0, k + 127.0, 74.0, 28.0, SetHit::SaveKey);
-                paint_secondary_button(canvas, x + rw - 84.0, k + 127.0, 72.0, 28.0, "Remove", st.hovered == Some(SetHit::RemoveKey), dark);
-                st.hits.push(x + rw - 84.0, k + 127.0, 72.0, 28.0, SetHit::RemoveKey);
 
                 // Advanced: closed until asked for.
-                let a = adv_y;
+                let a = l.adv_y;
                 let adv_lbl = if st.advanced { "Advanced  ▾" } else { "Advanced  ▸" };
-                let adv_col = if st.hovered == Some(SetHit::ToggleAdvanced) { palette::INK.resolve(dark) } else { palette::INK2.resolve(dark) };
+                let adv_col = if st.hovered == Some(SetHit::ToggleAdvanced) { ink } else { ink2 };
                 canvas.draw_text(adv_lbl, x, a, 120.0, 22.0, TypeStyle::Label, adv_col, AlignH::Left, AlignV::Center, false);
                 st.hits.push(x, a, 120.0, 22.0, SetHit::ToggleAdvanced);
                 if st.advanced {
                     card(a + 28.0, 72.0, false);
-                    canvas.draw_text("Base URL", x + 12.0, a + 35.0, 82.0, 30.0, TypeStyle::Caption, palette::INK2.resolve(dark), AlignH::Left, AlignV::Center, false);
+                    canvas.draw_text("Base URL", x + 12.0, a + 35.0, 82.0, 30.0, TypeStyle::Caption, ink2, AlignH::Left, AlignV::Center, false);
                     paint_edit_frame(canvas, x + 94.0, a + 36.0, rw - 250.0, 28.0, dark);
                     paint_secondary_button(canvas, x + rw - 148.0, a + 37.0, 72.0, 26.0, "Save URL", st.hovered == Some(SetHit::SaveBaseUrl), dark);
                     st.hits.push(x + rw - 148.0, a + 37.0, 72.0, 26.0, SetHit::SaveBaseUrl);
                     paint_secondary_button(canvas, x + rw - 70.0, a + 37.0, 58.0, 26.0, "Reset", st.hovered == Some(SetHit::ResetBaseUrl), dark);
                     st.hits.push(x + rw - 70.0, a + 37.0, 58.0, 26.0, SetHit::ResetBaseUrl);
-                    canvas.draw_text("Brain URL", x + 12.0, a + 67.0, 82.0, 30.0, TypeStyle::Caption, palette::INK2.resolve(dark), AlignH::Left, AlignV::Center, false);
+                    canvas.draw_text("Brain URL", x + 12.0, a + 67.0, 82.0, 30.0, TypeStyle::Caption, ink2, AlignH::Left, AlignV::Center, false);
                     paint_edit_frame(canvas, x + 94.0, a + 68.0, rw - 186.0, 28.0, dark);
                     paint_secondary_button(canvas, x + rw - 84.0, a + 69.0, 72.0, 26.0, "Connect", st.hovered == Some(SetHit::ApplyBrainUrl), dark);
                     st.hits.push(x + rw - 84.0, a + 69.0, 72.0, 26.0, SetHit::ApplyBrainUrl);
@@ -1423,6 +1506,17 @@ extern "system" fn settings_wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam
                             resync = true;
                             notify = false;
                         }
+                        SetHit::ToggleProviderMenu => {
+                            s.provider_menu = !s.provider_menu;
+                            resync = true;
+                            notify = false;
+                        }
+                        SetHit::DeciderType => {
+                            // Shows the field; nothing changes until Apply.
+                            s.decider_typing = true;
+                            resync = true;
+                            notify = false;
+                        }
                         SetHit::UseLocalModel(tier) => {
                             s.local_installed = local_model::installed_tiers();
                             if s.local_busy {
@@ -1464,6 +1558,7 @@ extern "system" fn settings_wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam
                             match pick {
                                 Ok(spec) => {
                                     s.settings.decider_manual = which != 0;
+                                    s.decider_typing = which != 0;
                                     s.brain_note = format!("Checked by: {spec}");
                                     s.settings.decider = spec;
                                     populate_brain_fields(s);
@@ -1482,6 +1577,7 @@ extern "system" fn settings_wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam
                                 s.settings.decider = local_model::decider_for(&spec, KeyStore::default_store().has("openai"));
                             }
                             s.local_note.clear();
+                            s.provider_menu = false;
                             s.selected_vendor = vendor_for_provider(&spec);
                             populate_brain_fields(s);
                             resync = true;
