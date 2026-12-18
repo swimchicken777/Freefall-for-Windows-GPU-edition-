@@ -6,7 +6,6 @@
 
 use freefall_protocol::Mode;
 
-use super::buddy_paint::drop_geometry;
 use super::d2d::{AlignH, AlignV, Canvas};
 use super::state::StepStatus;
 use super::theme::{Rgba, TypeStyle, palette, radius};
@@ -52,19 +51,30 @@ impl<A: Clone> HitList<A> {
     }
 }
 
-pub fn paint_drop_mark(canvas: &Canvas, x: f32, y: f32, size: f32, dark: bool) {
-    if let Some(geo) = drop_geometry(canvas, x, y, size) {
-        canvas.fill_path_linear_gradient(
-            &geo,
-            [x, y],
-            [x + size, y + size],
-            &[
-                (0.0, palette::CANOPY_HI.resolve(dark)),
-                (0.5, palette::CANOPY.resolve(dark)),
-                (1.0, palette::CANOPY_DEEP.resolve(dark)),
-            ],
-        );
-        canvas.stroke_path(&geo, Rgba::WHITE.with_alpha(0.9), 1.0, false);
+/// The product name the windows carry.
+pub const APP_NAME: &str = "Freefall for Windows (GPU edition)";
+
+/// This edition's mark, in the corner of every window: the orb and arc of
+/// its logo (assets/windows-gpu-logo-*.svg, and packaging/freefall.ico).
+pub fn paint_drop_mark(canvas: &Canvas, x: f32, y: f32, size: f32, _dark: bool) {
+    let rgb = |r: u8, g: u8, b: u8| Rgba { r: r as f32 / 255.0, g: g as f32 / 255.0, b: b as f32 / 255.0, a: 1.0 };
+    let (deep, mid, hi) = (rgb(0x0B, 0x7F, 0x76), rgb(0x22, 0xC7, 0xB0), rgb(0x7F, 0xF5, 0xE3));
+    let (cx, cy) = (x + size / 2.0, y + size / 2.0);
+    let r = size * 0.36;
+    // The orb: dark rim, the body, a lighter side towards the light.
+    canvas.fill_circle(cx, cy, r, deep);
+    canvas.fill_circle(cx - r * 0.06, cy - r * 0.08, r * 0.90, mid);
+    canvas.fill_circle(cx - r * 0.24, cy - r * 0.30, r * 0.46, hi.with_alpha(0.55));
+    canvas.fill_circle(cx - r * 0.34, cy - r * 0.42, r * 0.20, Rgba::WHITE.with_alpha(0.60));
+    // The arc: a quarter circle from the top round to the right.
+    let ar = size * 0.48;
+    let k = ar * 0.5523;
+    if let Some(arc) = canvas.build_path(|p| {
+        p.begin_hollow(cx, cy - ar);
+        p.cubic_to(cx + k, cy - ar, cx + ar, cy - k, cx + ar, cy);
+        p.end_open();
+    }) {
+        canvas.stroke_path(&arc, hi.with_alpha(0.9), (size * 0.07).max(1.25), false);
     }
 }
 

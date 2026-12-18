@@ -172,7 +172,7 @@ pub fn run_ui() -> i32 {
             ost.buddy.speed = state.settings.buddy_speed();
         }
 
-        let tray = match TrayIcon::install(msg_hwnd, BuddyState::Idle, "Freefall — Ready") {
+        let tray = match TrayIcon::install(msg_hwnd, BuddyState::Idle, "Freefall for Windows (GPU) — Ready") {
             Ok(t) => t,
             Err(e) => {
                 eprintln!("tray failed: {e}");
@@ -321,9 +321,9 @@ fn sync_ui() {
         let act = ctrl.state.menu_activity();
         let disp = act.display_label();
         let tip = if disp == BuddyState::Idle {
-            "Freefall — Ready".to_string()
+            "Freefall for Windows (GPU) — Ready".to_string()
         } else {
-            format!("Freefall — {}", disp.word())
+            format!("Freefall for Windows (GPU) — {}", disp.word())
         };
         let mut ost = ctrl.overlay.state.borrow_mut();
         ost.theme_mode = ctrl.state.settings.theme_mode();

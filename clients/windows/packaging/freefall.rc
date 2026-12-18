@@ -14,13 +14,13 @@ BEGIN
     BEGIN
         BLOCK "040904b0"
         BEGIN
-            VALUE "CompanyName", "Freefall (virajverse)"
-            VALUE "FileDescription", "Freefall - Voice & Screen Companion for Windows"
+            VALUE "CompanyName", "Freefall for Windows (GPU edition)"
+            VALUE "FileDescription", "Freefall for Windows (GPU edition)"
             VALUE "FileVersion", "3.0.0.0"
             VALUE "InternalName", "freefall-ui"
             VALUE "LegalCopyright", "MIT License"
             VALUE "OriginalFilename", "freefall-ui.exe"
-            VALUE "ProductName", "Freefall"
+            VALUE "ProductName", "Freefall for Windows (GPU edition)"
             VALUE "ProductVersion", "3.0.0"
         END
     END

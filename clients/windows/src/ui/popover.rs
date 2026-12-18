@@ -226,7 +226,7 @@ pub fn create_popover(on_event: impl FnMut(PopoverHostEvent) + 'static) -> Resul
         let hwnd = CreateWindowExW(
             WS_EX_TOPMOST | WS_EX_TOOLWINDOW,
             class,
-            w!("Freefall"),
+            w!("Freefall for Windows (GPU edition)"),
             WS_POPUP | WS_CLIPCHILDREN,
             (wa.right - POPOVER_WIDTH - 12).max(wa.left + 8),
             (wa.bottom - h - 12).max(wa.top + 8),
@@ -500,6 +500,9 @@ fn paint_popover(canvas: &Canvas, w: f32, h: f32) {
         // Header
         paint_drop_mark(canvas, pad, y + 3.0, 16.0, dark);
         canvas.draw_text("Freefall", pad + 24.0, y, 80.0, 22.0, TypeStyle::Headline, palette::INK.resolve(dark), AlignH::Left, AlignV::Center, false);
+        // Which Freefall this is: the edition, small, beside the name.
+        let (name_w, _) = canvas.ctx.measure_text("Freefall", TypeStyle::Headline.size(), TypeStyle::Headline.weight(), false, 120.0);
+        canvas.draw_text("for Windows · GPU", pad + 24.0 + name_w + 6.0, y + 1.0, 120.0, 22.0, TypeStyle::Caption, palette::INK3.resolve(dark), AlignH::Left, AlignV::Center, false);
 
         let sc = s.status_color.unwrap_or_else(|| palette::INK3.resolve(dark));
         let (sl_w, _) = canvas.ctx.measure_text(&s.status_label, TypeStyle::Caption.size(), TypeStyle::Caption.weight(), false, 140.0);

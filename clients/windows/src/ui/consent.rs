@@ -121,7 +121,7 @@ fn open_modal(kind: ConsentKind, on_result: impl FnMut(bool, bool) + 'static) {
         if let Ok(hwnd) = CreateWindowExW(
             ex,
             class,
-            w!("Freefall — Confirmation"),
+            w!("Freefall for Windows (GPU edition) — Confirmation"),
             style,
             px,
             py,

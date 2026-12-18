@@ -91,7 +91,7 @@ pub fn open_history(tasks: Vec<TaskRecord>, cb: HistoryCallbacks) {
             if let Ok(hwnd) = CreateWindowExW(
                 ex,
                 class,
-                w!("Freefall History"),
+                w!("Freefall for Windows (GPU edition) — History"),
                 style,
                 px,
                 py,
