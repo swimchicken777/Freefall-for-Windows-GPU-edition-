@@ -271,6 +271,12 @@ pub const TABLE: &[(&str, &str)] = &[
     ("Check now", "立即檢查"),
     ("Releases…", "版本頁面…"),
     ("Updates", "更新"),
+    ("Use my ChatGPT plan", "使用我的 ChatGPT 方案"),
+    ("✓ In use: ChatGPT plan", "✓ 使用中：ChatGPT 方案"),
+    ("ChatGPT plan: run codex login first", "ChatGPT 方案：請先執行 codex login"),
+    ("ChatGPT plan: Codex is signed in with an API key", "ChatGPT 方案：Codex 是用 API 金鑰登入的"),
+    ("Check again", "重新檢查"),
+    ("Planning with your ChatGPT plan, through the Codex CLI. No API key needed.", "已改用你的 ChatGPT 方案（透過 Codex CLI）規劃，不需要 API 金鑰。"),
     ("Install", "安裝"),
     ("The Edge voices are not installed yet.", "Edge 語音尚未安裝。"),
     ("Not checked yet.", "尚未檢查。"),
@@ -349,7 +355,8 @@ pub const TABLE: &[(&str, &str)] = &[
     ("Quit Freefall", "結束 Freefall"),
     ("Freefall Settings", "Freefall 設定"),
     ("Freefall History", "Freefall 歷史紀錄"),
-    ("Freefall — Ready", "Freefall：就緒"),
+    ("Freefall for Windows (GPU) — Ready", "Freefall for Windows (GPU)：就緒"),
+    ("for Windows · GPU", "for Windows · GPU"),
     ("Freefall — Confirmation", "Freefall：確認"),
 ];
 
@@ -386,7 +393,7 @@ pub const PREFIXES: &[(&str, &str)] = &[
     ("Saved to ", "已儲存到 "),
     ("Freefall for Windows v", "Freefall for Windows 版本 "),
     ("You're up to date (v", "已是最新版本（v"),
-    ("Freefall — ", "Freefall："),
+    ("Freefall for Windows (GPU) — ", "Freefall for Windows (GPU)："),
 ];
 
 /// Fixed text at the end of a built string; what comes before is kept.

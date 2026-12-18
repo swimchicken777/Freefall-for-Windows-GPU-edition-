@@ -26,7 +26,7 @@ use windows::core::{HSTRING, w};
 
 use super::app_notes::AppNotesStore;
 use super::app_picker::list_shareable_apps;
-use super::chatgpt_plan::probe_agent_clis;
+use super::chatgpt_plan::{self, CodexSignIn};
 use super::components::{
     HitList, paint_canopy_switch, paint_primary_button, paint_secondary_button,
 };
@@ -326,7 +326,6 @@ struct SettingsUi {
     tts_status: TtsStatus,
     speech_status: SpeechModelStatus,
     update_status: UpdateStatus,
-    cli_summary: Vec<String>,
     notes_store: AppNotesStore,
     hovered: Option<SetHit>,
     hits: HitList<SetHit>,
@@ -395,7 +394,7 @@ pub fn open_settings_at(settings: Settings, initial_tab: Option<SettingsTab>, cb
             if let Ok(hwnd) = CreateWindowExW(
                 ex,
                 class,
-                w!("Freefall Settings"),
+                w!("Freefall for Windows (GPU edition) — Settings"),
                 style,
                 px,
                 py,
@@ -500,7 +499,6 @@ pub fn open_settings_at(settings: Settings, initial_tab: Option<SettingsTab>, cb
                     tts_status: TtsStatus::default(),
                     speech_status: SpeechModelStatus::default(),
                     update_status: UpdateStatus::default(),
-                    cli_summary: Vec::new(),
                     notes_store: AppNotesStore::load(),
                     hovered: None,
                     hits: HitList::default(),
@@ -516,8 +514,18 @@ pub fn open_settings_at(settings: Settings, initial_tab: Option<SettingsTab>, cb
                 if want_voice_refresh {
                     refresh_voice_statuses_async(hwnd);
                 }
+                refresh_codex_async(hwnd);
             }
         }
+    });
+}
+
+/// Ask the Codex CLI whether it is signed in (off this thread), then repaint:
+/// the Models page offers the ChatGPT plan only when Codex is there.
+fn refresh_codex_async(hwnd: HWND) {
+    let raw = hwnd.0 as isize;
+    chatgpt_plan::refresh(move || unsafe {
+        let _ = InvalidateRect(Some(HWND(raw as *mut _)), None, false);
     });
 }
 
@@ -796,7 +804,32 @@ fn paint_settings(canvas: &Canvas, w: f32, h: f32) {
                 // Card 2: a cloud model
                 let (model_y, keys_y, adv_y) = models_layout(st.advanced);
                 card(136.0, model_y + 70.0 - 136.0, false);
-                canvas.draw_text("Cloud model", x + 12.0, 142.0, 300.0, 20.0, TypeStyle::Headline, palette::INK.resolve(dark), AlignH::Left, AlignV::Center, false);
+                canvas.draw_text("Cloud model", x + 12.0, 142.0, 150.0, 20.0, TypeStyle::Headline, palette::INK.resolve(dark), AlignH::Left, AlignV::Center, false);
+                // The ChatGPT plan (no API key), as upstream: offered only when
+                // the Codex CLI is installed, and says so when it is not signed in.
+                let plan_on = split_provider_spec(&st.settings.provider).0 == "chatgpt";
+                match chatgpt_plan::state() {
+                    CodexSignIn::SignedIn => {
+                        let hov = st.hovered == Some(SetHit::UseChatGptPlan);
+                        if plan_on {
+                            paint_secondary_button(canvas, x + rw - 212.0, 140.0, 200.0, 24.0, "✓ In use: ChatGPT plan", hov, dark);
+                        } else {
+                            paint_primary_button(canvas, x + rw - 212.0, 140.0, 200.0, 24.0, "Use my ChatGPT plan", hov, dark);
+                        }
+                        st.hits.push(x + rw - 212.0, 140.0, 200.0, 24.0, SetHit::UseChatGptPlan);
+                    }
+                    state @ (CodexSignIn::NotSignedIn | CodexSignIn::ApiKey) => {
+                        let why = if state == CodexSignIn::ApiKey {
+                            "ChatGPT plan: Codex is signed in with an API key"
+                        } else {
+                            "ChatGPT plan: run codex login first"
+                        };
+                        canvas.draw_text(why, x + 150.0, 140.0, rw - 150.0 - 118.0, 24.0, TypeStyle::Caption, palette::INK2.resolve(dark), AlignH::Right, AlignV::Center, false);
+                        paint_secondary_button(canvas, x + rw - 112.0, 140.0, 100.0, 24.0, "Check again", st.hovered == Some(SetHit::RefreshClis), dark);
+                        st.hits.push(x + rw - 112.0, 140.0, 100.0, 24.0, SetHit::RefreshClis);
+                    }
+                    CodexSignIn::NotInstalled | CodexSignIn::Unknown => {}
+                }
                 let presets = [
                     ("openrouter:anthropic/claude-haiku-5.5", "OpenRouter"),
                     ("openai:gpt-5.4", "OpenAI"),
@@ -906,14 +939,6 @@ fn paint_settings(canvas: &Canvas, w: f32, h: f32) {
                     paint_edit_frame(canvas, x + 94.0, a + 68.0, rw - 186.0, 28.0, dark);
                     paint_secondary_button(canvas, x + rw - 84.0, a + 69.0, 72.0, 26.0, "Connect", st.hovered == Some(SetHit::ApplyBrainUrl), dark);
                     st.hits.push(x + rw - 84.0, a + 69.0, 72.0, 26.0, SetHit::ApplyBrainUrl);
-
-                    paint_secondary_button(canvas, x, a + 110.0, 196.0, 28.0, "Detect Codex / Claude CLIs", st.hovered == Some(SetHit::RefreshClis), dark);
-                    st.hits.push(x, a + 110.0, 196.0, 28.0, SetHit::RefreshClis);
-                    paint_secondary_button(canvas, x + 206.0, a + 110.0, 168.0, 28.0, "Use ChatGPT Plan (Codex)", st.hovered == Some(SetHit::UseChatGptPlan), dark);
-                    st.hits.push(x + 206.0, a + 110.0, 168.0, 28.0, SetHit::UseChatGptPlan);
-                    for (i, line) in st.cli_summary.iter().take(3).enumerate() {
-                        canvas.draw_text(line, x, a + 142.0 + i as f32 * 17.0, rw, 17.0, TypeStyle::Caption, palette::INK2.resolve(dark), AlignH::Left, AlignV::Center, false);
-                    }
                 }
             }
             SettingsTab::Privacy => {
@@ -1768,17 +1793,18 @@ extern "system" fn settings_wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam
                             notify = false;
                         }
                         SetHit::RefreshClis => {
-                            s.cli_summary = probe_agent_clis()
-                                .into_iter()
-                                .map(|a| format!("{}: {:?}", a.name, a.status))
-                                .collect();
+                            refresh_codex_async(s.hwnd);
                             notify = false;
                         }
                         SetHit::UseChatGptPlan => {
                             // As upstream: `chatgpt:` = the model Codex itself defaults to.
-                            s.settings.provider = "chatgpt:".into();
+                            s.settings.provider = chatgpt_plan::SPEC.into();
+                            if !s.settings.decider_manual {
+                                s.settings.decider = local_model::decider_for(chatgpt_plan::SPEC, KeyStore::default_store().has("openai"));
+                            }
                             populate_brain_fields(s);
-                            s.brain_note = "Switched to ChatGPT Plan (uses local Codex CLI).".into();
+                            s.key_note.clear();
+                            s.brain_note = "Planning with your ChatGPT plan, through the Codex CLI. No API key needed.".into();
                         }
                     }
                     let theme_dark = if matches!(h, SetHit::CycleTheme) {

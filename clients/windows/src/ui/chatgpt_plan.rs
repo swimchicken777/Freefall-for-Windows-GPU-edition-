@@ -1,55 +1,89 @@
-//! ChatGPT / Codex CLI / Claude Code / Antigravity account plan detection.
+//! "Use my ChatGPT plan": is the user's Codex CLI here and signed in?
 //!
-//! 1:1 port of `app/Sources/FreefallApp/ChatGPTPlanOption.swift` & `FreefallCore/ChatGPTPlan.swift`.
+//! As `app/Sources/FreefallApp/ChatGPTPlanOption.swift`: runs only
+//! `codex login status` and keeps a category. Its output is dropped, and
+//! Codex's own credential files are never opened.
 
+use std::os::windows::process::CommandExt;
+use std::path::PathBuf;
 use std::process::Command;
+use std::sync::Mutex;
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum AgentSignIn {
+/// The model spec that plans through the Codex CLI with Codex's own default model.
+pub const SPEC: &str = "chatgpt:";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CodexSignIn {
+    /// Not looked yet (the check runs off the UI thread).
     Unknown,
-    SignedIn(String),
-    NotSignedIn,
     NotInstalled,
+    NotSignedIn,
+    /// Signed in with an API key: that is not a ChatGPT plan.
+    ApiKey,
+    SignedIn,
 }
 
-#[derive(Debug, Clone)]
-pub struct AgentStatus {
-    pub name: &'static str,
-    pub spec: &'static str,
-    pub status: AgentSignIn,
+static STATE: Mutex<CodexSignIn> = Mutex::new(CodexSignIn::Unknown);
+
+pub fn state() -> CodexSignIn {
+    STATE.lock().map(|s| *s).unwrap_or(CodexSignIn::Unknown)
 }
 
-pub fn probe_agent_clis() -> Vec<AgentStatus> {
-    vec![
-        AgentStatus {
-            name: "ChatGPT (Codex CLI)",
-            spec: "chatgpt:",
-            status: probe_one("codex", &["login", "status"]),
-        },
-        AgentStatus {
-            name: "Claude Code CLI",
-            spec: "claude:sonnet",
-            status: probe_one("claude", &["--version"]),
-        },
-    ]
+/// Look again, off the calling thread; `done` runs there when the answer is in.
+pub fn refresh(done: impl FnOnce() + Send + 'static) {
+    std::thread::spawn(move || {
+        let found = probe();
+        if let Ok(mut s) = STATE.lock() {
+            *s = found;
+        }
+        done();
+    });
 }
 
-fn probe_one(bin: &str, args: &[&str]) -> AgentSignIn {
-    use std::os::windows::process::CommandExt;
+/// Where the Codex installer puts it; else whatever `codex` PATH finds.
+fn codex_exe() -> PathBuf {
+    if let Some(local) = std::env::var_os("LOCALAPPDATA") {
+        let p = PathBuf::from(local).join("Programs").join("OpenAI").join("Codex").join("bin").join("codex.exe");
+        if p.is_file() {
+            return p;
+        }
+    }
+    PathBuf::from("codex.exe")
+}
+
+fn probe() -> CodexSignIn {
     // CREATE_NO_WINDOW: no console window flashes up from the windowless app.
-    let out = Command::new(bin).args(args).creation_flags(0x0800_0000).output();
+    let out = Command::new(codex_exe()).args(["login", "status"]).creation_flags(0x0800_0000).output();
     let Ok(out) = out else {
-        return AgentSignIn::NotInstalled;
+        return CodexSignIn::NotInstalled;
     };
-    let text = format!(
-        "{}{}",
-        String::from_utf8_lossy(&out.stdout),
-        String::from_utf8_lossy(&out.stderr)
-    );
-    if out.status.success() {
-        let line = text.lines().next().unwrap_or("Ready").trim().to_string();
-        AgentSignIn::SignedIn(if line.is_empty() { "Ready".into() } else { line })
+    classify(out.status.success(), &format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr)))
+}
+
+/// The same reading as the brain's `chatgpt.login_status`.
+fn classify(ok: bool, text: &str) -> CodexSignIn {
+    let t = text.to_ascii_lowercase();
+    if !ok || t.contains("not logged in") {
+        CodexSignIn::NotSignedIn
+    } else if t.contains("chatgpt") {
+        CodexSignIn::SignedIn
+    } else if t.contains("api key") {
+        CodexSignIn::ApiKey
     } else {
-        AgentSignIn::NotSignedIn
+        CodexSignIn::NotSignedIn
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn login_status_words_become_a_category() {
+        assert_eq!(classify(true, "Logged in using ChatGPT"), CodexSignIn::SignedIn);
+        assert_eq!(classify(true, "Logged in using an API key - sk-***"), CodexSignIn::ApiKey);
+        assert_eq!(classify(true, "Not logged in"), CodexSignIn::NotSignedIn);
+        assert_eq!(classify(false, "ChatGPT"), CodexSignIn::NotSignedIn);
+        assert_eq!(classify(true, ""), CodexSignIn::NotSignedIn);
     }
 }
