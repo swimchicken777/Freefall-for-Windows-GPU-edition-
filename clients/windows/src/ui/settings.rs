@@ -530,7 +530,6 @@ fn sync_child_controls(st: &SettingsUi) {
 
     let is_brain = st.tab == SettingsTab::BrainKeys;
     let is_voice = st.tab == SettingsTab::VoiceShortcuts;
-    let is_notes = st.tab == SettingsTab::NotesUpdates;
     let show_custom_env = is_brain && st.selected_vendor == CUSTOM_VENDOR_ID;
     let show_tts_url = is_voice && st.settings.tts_engine == "viraj-server";
 
@@ -557,9 +556,9 @@ fn sync_child_controls(st: &SettingsUi) {
         move_edit(st.voice_edit, x + 62, 361, rw - 224, 20, is_voice);
         move_edit(st.tts_url_edit, x + 64, 418, rw - 148, 18, show_tts_url);
 
-        // NotesUpdates edits (fixed top row inside Card 1)
-        move_edit(st.note_app_edit, x + 16, 102, 146, 22, is_notes);
-        move_edit(st.note_text_edit, x + 174, 102, rw - 280, 22, is_notes);
+        // The per-app notes editor is no longer on this page: its fields stay hidden.
+        move_edit(st.note_app_edit, x + 16, 102, 146, 22, false);
+        move_edit(st.note_text_edit, x + 174, 102, rw - 280, 22, false);
     }
 }
 
@@ -598,7 +597,7 @@ fn paint_settings(canvas: &Canvas, w: f32, h: f32) {
             (SettingsTab::Privacy, "Privacy"),
             (SettingsTab::Drawings, "Companion"),
             (SettingsTab::VoiceShortcuts, "Voice & Shortcuts"),
-            (SettingsTab::NotesUpdates, "Notes & Updates"),
+            (SettingsTab::NotesUpdates, "Updates"),
         ];
         for (i, (tab, name)) in tabs.iter().enumerate() {
             let ty = 18.0 + i as f32 * 36.0;
@@ -1063,46 +1062,13 @@ fn paint_settings(canvas: &Canvas, w: f32, h: f32) {
                 }
             }
             SettingsTab::NotesUpdates => {
-                header(canvas, x, &mut y, "Notes and updates", dark);
+                header(canvas, x, &mut y, "Updates", dark);
 
-                // Card 1: Per-app notes (y=46..336)
-                canvas.fill_round_rect(x, y, rw, 290.0, radius::CARD, palette::SURFACE_SUNKEN.resolve(dark).with_alpha(0.65));
-                canvas.stroke_round_rect(x, y, rw, 290.0, radius::CARD, palette::HAIRLINE.resolve(dark), 0.75);
-                canvas.draw_text("Notes for one app", x + 12.0, y + 10.0, rw - 24.0, 20.0, TypeStyle::Headline, palette::INK.resolve(dark), AlignH::Left, AlignV::Center, false);
-
-                // Captions & input fields cleanly placed above saved notes
-                canvas.draw_text("App exe", x + 12.0, 78.0, 146.0, 16.0, TypeStyle::Caption, palette::INK2.resolve(dark), AlignH::Left, AlignV::Center, false);
-                canvas.draw_text("Instruction for Freefall", x + 170.0, 78.0, rw - 272.0, 16.0, TypeStyle::Caption, palette::INK2.resolve(dark), AlignH::Left, AlignV::Center, false);
-                paint_edit_frame(canvas, x + 12.0, 99.0, 154.0, 28.0, dark);
-                paint_edit_frame(canvas, x + 170.0, 99.0, rw - 272.0, 28.0, dark);
-                paint_primary_button(canvas, x + rw - 94.0, 100.0, 82.0, 26.0, "Add Note", st.hovered == Some(SetHit::AddAppNote), dark);
-                st.hits.push(x + rw - 94.0, 100.0, 82.0, 26.0, SetHit::AddAppNote);
-
-                if !st.notes_msg.is_empty() {
-                    canvas.draw_text(&st.notes_msg, x + 12.0, 134.0, rw - 24.0, 18.0, TypeStyle::Caption, palette::LANDED.resolve(dark), AlignH::Left, AlignV::Center, false);
-                }
-
-                if st.notes_store.notes.is_empty() {
-                    canvas.draw_text("No per-app notes yet. Example: notepad -> Always save inside Documents.", x + 12.0, 158.0, rw - 24.0, 36.0, TypeStyle::Callout, palette::INK2.resolve(dark), AlignH::Left, AlignV::Top, true);
-                } else {
-                    let mut ny = 158.0;
-                    for (app, lines) in st.notes_store.notes.iter().take(6) {
-                        canvas.draw_text(&format!("{app}: {}", lines.join("; ")), x + 12.0, ny, rw - 92.0, 22.0, TypeStyle::Callout, palette::INK2.resolve(dark), AlignH::Left, AlignV::Center, false);
-                        paint_secondary_button(canvas, x + rw - 74.0, ny, 62.0, 22.0, "Delete", st.hovered == Some(SetHit::RemoveAppNote(app.clone())), dark);
-                        st.hits.push(x + rw - 74.0, ny, 62.0, 22.0, SetHit::RemoveAppNote(app.clone()));
-                        ny += 26.0;
-                    }
-                }
-
-                // Card 2: Updates (y=352..454)
-                let uy = y + 306.0;
-                canvas.fill_round_rect(x, uy, rw, 102.0, radius::CARD, palette::SURFACE_SUNKEN.resolve(dark));
-                canvas.draw_text(&format!("Freefall for Windows v{}", st.update_status.current), x + 12.0, uy + 12.0, rw - 140.0, 20.0, TypeStyle::Headline, palette::INK.resolve(dark), AlignH::Left, AlignV::Center, false);
-                canvas.draw_text(&st.update_status.note, x + 12.0, uy + 38.0, rw - 140.0, 36.0, TypeStyle::Callout, palette::INK2.resolve(dark), AlignH::Left, AlignV::Top, true);
-                paint_secondary_button(canvas, x + rw - 122.0, uy + 12.0, 110.0, 26.0, "About updates", st.hovered == Some(SetHit::CheckUpdates), dark);
-                st.hits.push(x + rw - 122.0, uy + 12.0, 110.0, 26.0, SetHit::CheckUpdates);
-                paint_secondary_button(canvas, x + rw - 122.0, uy + 46.0, 110.0, 26.0, "Releases…", st.hovered == Some(SetHit::OpenReleases), dark);
-                st.hits.push(x + rw - 122.0, uy + 46.0, 110.0, 26.0, SetHit::OpenReleases);
+                // One card: this version, and the page where new builds are listed.
+                canvas.fill_round_rect(x, y, rw, 50.0, radius::CARD, palette::SURFACE_SUNKEN.resolve(dark));
+                canvas.draw_text(&format!("Freefall for Windows v{}", st.update_status.current), x + 12.0, y + 12.0, rw - 140.0, 26.0, TypeStyle::Headline, palette::INK.resolve(dark), AlignH::Left, AlignV::Center, false);
+                paint_secondary_button(canvas, x + rw - 122.0, y + 12.0, 110.0, 26.0, "Releases…", st.hovered == Some(SetHit::OpenReleases), dark);
+                st.hits.push(x + rw - 122.0, y + 12.0, 110.0, 26.0, SetHit::OpenReleases);
             }
         }
     });

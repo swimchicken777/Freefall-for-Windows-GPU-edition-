@@ -270,6 +270,7 @@ pub const TABLE: &[(&str, &str)] = &[
     ("App name and instruction cannot be empty.", "程式名稱和指示都不能空白。"),
     ("Check now", "立即檢查"),
     ("Releases…", "版本頁面…"),
+    ("Updates", "更新"),
     ("Not checked yet.", "尚未檢查。"),
     ("Open GitHub Releases to check for newer Windows MSI builds.", "開啟 GitHub Releases 查看是否有較新的 Windows 安裝檔。"),
     ("Could not check GitHub releases right now.", "目前無法檢查 GitHub 上的版本。"),
