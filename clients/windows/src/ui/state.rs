@@ -367,7 +367,9 @@ impl Default for Settings {
             decider_manual: false,
             stt: DEFAULT_STT_SPEC.to_string(),
             stt_language: String::new(),
-            drive_consent: false,
+            // This edition: Drive is allowed on a new install (the Settings
+            // switch starts on). The mode still starts at dry-run.
+            drive_consent: true,
             confirm_risky: true,
             countdown_s: 30,
             speed_settle: 0.5,

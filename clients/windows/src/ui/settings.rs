@@ -291,6 +291,19 @@ pub fn set_confirm_risky(on: bool) {
     });
 }
 
+/// Drive was allowed in the consent window: show the switch (and the mode
+/// that came with it) as the app now has them. Without this the open
+/// Settings window kept its old copy and wrote it back on the next change.
+pub fn set_drive_allowed(mode: freefall_protocol::Mode) {
+    SET.with(|c| {
+        if let Some(ref mut s) = *c.borrow_mut() {
+            s.settings.drive_consent = true;
+            s.settings.mode = mode;
+            unsafe { let _ = InvalidateRect(Some(s.hwnd), None, false); }
+        }
+    });
+}
+
 struct SettingsUi {
     hwnd: HWND,
     model_edit: HWND,

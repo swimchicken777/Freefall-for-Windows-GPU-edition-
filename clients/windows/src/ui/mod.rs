@@ -654,6 +654,7 @@ fn prompt_drive_consent() {
                     ctrl.state.save_settings();
                 }
             });
+            settings::set_drive_allowed(Mode::Drive);
             reconnect_bridge();
             sync_ui();
         }
