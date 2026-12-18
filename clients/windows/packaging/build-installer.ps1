@@ -59,6 +59,7 @@ try {
   # app needs vcruntime140.dll on the PC and does not start where the Visual
   # C++ Redistributable was never installed (the first x64 test: no tray icon).
   $env:RUSTFLAGS = "--remap-path-prefix=$Root=freefall --remap-path-prefix=$CargoHome=cargo -C target-feature=+crt-static"
+  $env:FREEFALL_EDITION_VERSION = $Version  # the number Settings > Updates shows
   cargo build --locked --release --target $Triple --manifest-path (Join-Path $Root "clients\Cargo.toml") -p freefall-windows --bin freefall-ui
   if ($LASTEXITCODE -ne 0) { throw "cargo build failed" }
 } finally {

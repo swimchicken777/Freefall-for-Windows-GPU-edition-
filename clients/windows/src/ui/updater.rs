@@ -11,6 +11,14 @@ use std::os::windows::process::CommandExt;
 #[cfg(windows)]
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
+/// This edition's own release number (the crate version is the protocol's).
+/// The installer build sets it from its `-Version`; the number here is for
+/// a build made by hand, and names the release it leads to.
+pub const EDITION_VERSION: &str = match option_env!("FREEFALL_EDITION_VERSION") {
+    Some(v) => v,
+    None => "0.1.7-dev",
+};
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct UpdateStatus {
     pub current: String,
@@ -23,7 +31,7 @@ pub struct UpdateStatus {
 impl Default for UpdateStatus {
     fn default() -> Self {
         Self {
-            current: env!("CARGO_PKG_VERSION").to_string(),
+            current: EDITION_VERSION.to_string(),
             latest: None,
             update_available: false,
             release_url: "https://github.com/swimchicken777/Freefall-for-Windows-GPU-edition-/releases".into(),
