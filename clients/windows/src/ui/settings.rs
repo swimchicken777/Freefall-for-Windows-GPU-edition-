@@ -175,6 +175,100 @@ enum SetHit {
     UseChatGptPlan,
     UseLocalModel(local_model::Tier),
     ToggleAdvanced,
+    ToggleVoiceMenu(VoiceMenu),
+    ToggleVoiceAdvanced,
+}
+
+/// The two choosers on the Voice page; one is open at a time.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum VoiceMenu {
+    Stt,
+    Voice,
+}
+
+const STT_PRESETS: [(&str, &str); 6] = [
+    ("openai:gpt-4o-mini-transcribe", "OpenAI Transcribe"),
+    ("groq:whisper-large-v3-turbo", "Groq Whisper Turbo"),
+    ("groq:whisper-large-v3", "Groq Whisper v3"),
+    ("parakeet:v3", "On-device Parakeet"),
+    ("whisper-local:whisper-1", "Local Whisper (:8178)"),
+    ("google-free", "Free Google STT"),
+];
+const VOICE_ZH: &str = "zh-TW-HsiaoChenNeural";
+const VOICE_OPTION_H: f32 = 26.0;
+
+/// The voices offered, the interface's language first.
+fn tts_voices() -> [(&'static str, &'static str); 6] {
+    let zh = [
+        (VOICE_ZH, "中文 曉臻 (台灣)"),
+        ("zh-TW-YunJheNeural", "中文 雲哲 (台灣)"),
+        ("zh-CN-XiaoxiaoNeural", "中文 曉曉"),
+    ];
+    let en = [
+        ("en-US-ChristopherNeural", "EN Christopher (US)"),
+        ("en-US-AriaNeural", "EN Aria (US)"),
+        ("en-GB-SoniaNeural", "EN Sonia (UK)"),
+    ];
+    let (a, b) = if super::i18n::is_chinese() { (zh, en) } else { (en, zh) };
+    [a[0], a[1], a[2], b[0], b[1], b[2]]
+}
+
+/// Where the parts of the Voice page sit. Shared by painting and by the
+/// edit boxes, which only show under Advanced.
+struct VoiceLayout {
+    keys_y: f32,
+    reset_y: f32,
+    stt_y: f32,
+    stt_h: f32,
+    stt_pick_y: f32,
+    stt_lang_y: f32,
+    tts_y: f32,
+    tts_h: f32,
+    voice_pick_y: f32,
+    rate_y: f32,
+    note_y: f32,
+    adv_y: f32,
+    adv_stt_y: f32,
+    adv_engine_y: f32,
+    adv_voice_y: f32,
+    adv_url_y: Option<f32>,
+}
+
+fn voice_layout(menu: Option<VoiceMenu>, _advanced: bool, server_engine: bool) -> VoiceLayout {
+    let list = |open: bool, n: usize| if open { 4.0 + n as f32 * VOICE_OPTION_H } else { 0.0 };
+    let keys_y = 46.0;
+    let reset_y = keys_y + 84.0;
+    let stt_y = reset_y + 36.0;
+    let stt_pick_y = stt_y + 34.0;
+    let stt_lang_y = stt_pick_y + 36.0 + list(menu == Some(VoiceMenu::Stt), STT_PRESETS.len());
+    let stt_h = stt_lang_y + 34.0 - stt_y;
+    let tts_y = stt_y + stt_h + 8.0;
+    let voice_pick_y = tts_y + 44.0;
+    let rate_y = voice_pick_y + 36.0 + list(menu == Some(VoiceMenu::Voice), 6);
+    let note_y = rate_y + 28.0;
+    let tts_h = note_y + 30.0 - tts_y;
+    let adv_y = tts_y + tts_h + 8.0;
+    let adv_stt_y = adv_y + 28.0;
+    let adv_engine_y = adv_stt_y + 34.0;
+    let adv_voice_y = adv_engine_y + 32.0;
+    VoiceLayout {
+        keys_y,
+        reset_y,
+        stt_y,
+        stt_h,
+        stt_pick_y,
+        stt_lang_y,
+        tts_y,
+        tts_h,
+        voice_pick_y,
+        rate_y,
+        note_y,
+        adv_y,
+        adv_stt_y,
+        adv_engine_y,
+        adv_voice_y,
+        adv_url_y: server_engine.then_some(adv_voice_y + 34.0),
+    }
 }
 
 pub struct SettingsCallbacks {
@@ -226,6 +320,8 @@ struct SettingsUi {
     local_installed: [bool; 2],
     local_tier: local_model::Tier,
     advanced: bool,
+    voice_menu: Option<VoiceMenu>,
+    voice_adv: bool,
     recorder: ShortcutRecorder,
     tts_status: TtsStatus,
     speech_status: SpeechModelStatus,
@@ -398,6 +494,8 @@ pub fn open_settings_at(settings: Settings, initial_tab: Option<SettingsTab>, cb
                     local_installed: local_model::installed_tiers(),
                     local_tier: local_model::Tier::Fast,
                     advanced: false,
+                    voice_menu: None,
+                    voice_adv: false,
                     recorder: ShortcutRecorder::default(),
                     tts_status: TtsStatus::default(),
                     speech_status: SpeechModelStatus::default(),
@@ -551,10 +649,12 @@ fn sync_child_controls(st: &SettingsUi) {
         move_edit(st.custom_env_edit, x + 132, keys_y + 93, 200, 22, show_custom_env);
         move_edit(st.key_edit, x + 16, keys_y + 129, rw - 254, 24, is_brain);
 
-        // VoiceShortcuts edits
-        move_edit(st.stt_edit, x + 80, 141, rw - 174, 20, is_voice);
-        move_edit(st.voice_edit, x + 62, 361, rw - 224, 20, is_voice);
-        move_edit(st.tts_url_edit, x + 64, 418, rw - 148, 18, show_tts_url);
+        // VoiceShortcuts edits: all three sit under Advanced.
+        let vl = voice_layout(st.voice_menu, st.voice_adv, show_tts_url);
+        let vadv = is_voice && st.voice_adv;
+        move_edit(st.stt_edit, x + 80, vl.adv_stt_y as i32 + 3, rw - 174, 20, vadv);
+        move_edit(st.voice_edit, x + 80, vl.adv_voice_y as i32 + 3, rw - 174, 20, vadv);
+        move_edit(st.tts_url_edit, x + 80, vl.adv_url_y.unwrap_or(0.0) as i32 + 3, rw - 174, 20, vadv && show_tts_url);
 
         // The per-app notes editor is no longer on this page: its fields stay hidden.
         move_edit(st.note_app_edit, x + 16, 102, 146, 22, false);
@@ -871,193 +971,161 @@ fn paint_settings(canvas: &Canvas, w: f32, h: f32) {
             SettingsTab::VoiceShortcuts => {
                 header(canvas, x, &mut y, "Voice and shortcuts", dark);
                 let ks = KeyStore::default_store();
-
-                // Card 1: Whisper & Speech-to-Text (y = 46..218)
-                canvas.fill_round_rect(x, 46.0, rw, 172.0, radius::CARD, palette::SURFACE_SUNKEN.resolve(dark).with_alpha(0.65));
-                canvas.stroke_round_rect(x, 46.0, rw, 172.0, radius::CARD, palette::HAIRLINE.resolve(dark), 0.75);
-                canvas.draw_text("Speech to text", x + 12.0, 52.0, 290.0, 20.0, TypeStyle::Headline, palette::INK.resolve(dark), AlignH::Left, AlignV::Center, false);
-
-                let stt_vendor = split_provider_spec(&st.settings.stt).0;
-                let key_vendor = match stt_vendor {
-                    "openai" => "openai",
-                    "deepgram" => "deepgram",
-                    _ => "groq",
+                let l = voice_layout(st.voice_menu, st.voice_adv, st.settings.tts_engine == "viraj-server");
+                let ink = palette::INK.resolve(dark);
+                let ink2 = palette::INK2.resolve(dark);
+                let chip = |canvas: &Canvas, cx: f32, cy: f32, cw: f32, ch: f32, label: &str, active: bool| {
+                    let fill = if active { palette::CANOPY_SOFT.resolve(dark) } else { palette::SURFACE.resolve(dark).with_alpha(0.75) };
+                    canvas.fill_round_rect(cx, cy, cw, ch, 6.0, fill);
+                    canvas.stroke_round_rect(cx, cy, cw, ch, 6.0, if active { palette::CANOPY.resolve(dark) } else { palette::HAIRLINE.resolve(dark) }, if active { 1.25 } else { 0.75 });
+                    canvas.draw_text(label, cx + 4.0, cy, cw - 8.0, ch, TypeStyle::Caption, ink, AlignH::Center, AlignV::Center, false);
                 };
-                let has_key = ks.has(key_vendor);
-                let key_btn = match (key_vendor, has_key) {
-                    ("groq", true) => "Groq Key Ready ✓",
-                    ("groq", false) => "Add Groq Key…",
-                    ("openai", true) => "OpenAI Key Ready ✓",
-                    ("openai", false) => "Add OpenAI Key…",
-                    ("deepgram", true) => "Deepgram Key ✓",
-                    _ => "Add STT Key…",
+                // A closed chooser: what is picked now, and an arrow.
+                let pick = |canvas: &Canvas, px: f32, py: f32, pw: f32, label: &str, open: bool, hov: bool| {
+                    canvas.fill_round_rect(px, py, pw, 28.0, 6.0, palette::SURFACE.resolve(dark).with_alpha(if hov || open { 1.0 } else { 0.75 }));
+                    canvas.stroke_round_rect(px, py, pw, 28.0, 6.0, if open { palette::CANOPY.resolve(dark) } else { palette::HAIRLINE.resolve(dark) }, if open { 1.25 } else { 0.75 });
+                    canvas.draw_text(label, px + 10.0, py, pw - 40.0, 28.0, TypeStyle::Body, ink, AlignH::Left, AlignV::Center, false);
+                    canvas.draw_text(if open { "▴" } else { "▾" }, px + pw - 28.0, py, 20.0, 28.0, TypeStyle::Body, ink2, AlignH::Center, AlignV::Center, false);
                 };
-                paint_secondary_button(canvas, x + rw - 178.0, 51.0, 166.0, 22.0, key_btn, st.hovered == Some(SetHit::OpenSttKey(key_vendor.into())), dark);
-                st.hits.push(x + rw - 178.0, 51.0, 166.0, 22.0, SetHit::OpenSttKey(key_vendor.into()));
+                // One line of an open chooser.
+                let option = |canvas: &Canvas, ox: f32, oy: f32, ow: f32, label: &str, active: bool, hov: bool| {
+                    if active || hov {
+                        let fill = if active { palette::CANOPY_SOFT.resolve(dark) } else { palette::SURFACE.resolve(dark) };
+                        canvas.fill_round_rect(ox, oy, ow, VOICE_OPTION_H - 2.0, 6.0, fill);
+                    }
+                    canvas.draw_text(label, ox + 10.0, oy, ow - 20.0, VOICE_OPTION_H - 2.0, TypeStyle::Callout, ink, AlignH::Left, AlignV::Center, false);
+                };
 
-                let stt_presets = [
-                    ("groq:whisper-large-v3-turbo", "Groq Whisper Turbo"),
-                    ("groq:whisper-large-v3", "Groq Whisper v3"),
-                    ("openai:gpt-4o-mini-transcribe", "OpenAI Transcribe"),
-                    ("whisper-local:whisper-1", "Local Whisper (:8178)"),
-                    ("parakeet:v3", "On-device Parakeet"),
-                    ("google-free", "Free Google STT"),
-                ];
-                let pw = (rw - 24.0 - 12.0) / 3.0;
-                for (i, (spec, label)) in stt_presets.iter().enumerate() {
-                    let px = x + 12.0 + (i % 3) as f32 * (pw + 6.0);
-                    let py = 78.0 + (i / 3) as f32 * 28.0;
-                    let active = st.settings.stt == *spec;
-                    let hov = st.hovered == Some(SetHit::SelectSttPreset((*spec).into()));
-                    let fill = if active {
-                        palette::CANOPY_SOFT.resolve(dark)
-                    } else if hov {
-                        palette::SURFACE.resolve(dark)
-                    } else {
-                        palette::SURFACE.resolve(dark).with_alpha(0.75)
-                    };
-                    canvas.fill_round_rect(px, py, pw, 24.0, 6.0, fill);
-                    canvas.stroke_round_rect(
-                        px,
-                        py,
-                        pw,
-                        24.0,
-                        6.0,
-                        if active { palette::CANOPY.resolve(dark) } else { palette::HAIRLINE.resolve(dark) },
-                        if active { 1.25 } else { 0.75 },
-                    );
-                    canvas.draw_text(label, px + 6.0, py, pw - 12.0, 24.0, TypeStyle::Caption, palette::INK.resolve(dark), AlignH::Center, AlignV::Center, false);
-                    st.hits.push(px, py, pw, 24.0, SetHit::SelectSttPreset((*spec).into()));
+                // Shortcuts first: what people change most.
+                let r1 = ShortcutRecorder::paint_row(canvas, x, l.keys_y, rw, "Open Freefall", &st.settings.open_hotkey, st.recorder.recording_open, dark);
+                st.hits.push(r1[0], r1[1], r1[2], r1[3], SetHit::RecordOpenHotkey);
+                let r2 = ShortcutRecorder::paint_row(canvas, x, l.keys_y + 42.0, rw, "Hold to talk", &st.settings.talk_hotkey, st.recorder.recording_talk, dark);
+                st.hits.push(r2[0], r2[1], r2[2], r2[3], SetHit::RecordTalkHotkey);
+                paint_secondary_button(canvas, x, l.reset_y, 130.0, 26.0, "Restore Defaults", st.hovered == Some(SetHit::ResetHotkeys), dark);
+                st.hits.push(x, l.reset_y, 130.0, 26.0, SetHit::ResetHotkeys);
+                if st.recorder.recording_open || st.recorder.recording_talk {
+                    let hint = st.recorder.error.as_deref().unwrap_or("Press new shortcut now, or Esc to cancel.");
+                    canvas.draw_text(hint, x + 142.0, l.reset_y, rw - 142.0, 26.0, TypeStyle::Caption, palette::CANOPY.resolve(dark), AlignH::Left, AlignV::Center, false);
                 }
 
-                canvas.draw_text("Model", x + 12.0, 138.0, 62.0, 26.0, TypeStyle::Caption, palette::INK2.resolve(dark), AlignH::Left, AlignV::Center, false);
-                paint_edit_frame(canvas, x + 76.0, 138.0, rw - 166.0, 26.0, dark);
-                paint_primary_button(canvas, x + rw - 82.0, 138.0, 70.0, 26.0, "Apply", st.hovered == Some(SetHit::ApplySttSpec), dark);
-                st.hits.push(x + rw - 82.0, 138.0, 70.0, 26.0, SetHit::ApplySttSpec);
-
-                canvas.draw_text("Lang:", x + 12.0, 173.0, 40.0, 24.0, TypeStyle::Caption, palette::INK2.resolve(dark), AlignH::Left, AlignV::Center, false);
-                let langs = [("", "Auto", 52.0_f32), ("en", "English", 62.0_f32), ("zh", "中文", 62.0_f32)];
+                // Speech to text: one chooser and the language.
+                canvas.fill_round_rect(x, l.stt_y, rw, l.stt_h, radius::CARD, palette::SURFACE_SUNKEN.resolve(dark).with_alpha(0.65));
+                canvas.stroke_round_rect(x, l.stt_y, rw, l.stt_h, radius::CARD, palette::HAIRLINE.resolve(dark), 0.75);
+                canvas.draw_text("Speech to text", x + 12.0, l.stt_y + 6.0, 290.0, 22.0, TypeStyle::Headline, ink, AlignH::Left, AlignV::Center, false);
+                // Only a service that needs a key says whether it has one.
+                let key_vendor = match split_provider_spec(&st.settings.stt).0 {
+                    v @ ("openai" | "groq" | "deepgram") => Some(v),
+                    _ => None,
+                };
+                if let Some(v) = key_vendor {
+                    let key_btn = match (v, ks.has(v)) {
+                        ("groq", true) => "Groq Key Ready ✓",
+                        ("groq", false) => "Add Groq Key…",
+                        ("openai", true) => "OpenAI Key Ready ✓",
+                        ("openai", false) => "Add OpenAI Key…",
+                        ("deepgram", true) => "Deepgram Key ✓",
+                        _ => "Add STT Key…",
+                    };
+                    paint_secondary_button(canvas, x + rw - 178.0, l.stt_y + 6.0, 166.0, 22.0, key_btn, st.hovered == Some(SetHit::OpenSttKey(v.into())), dark);
+                    st.hits.push(x + rw - 178.0, l.stt_y + 6.0, 166.0, 22.0, SetHit::OpenSttKey(v.into()));
+                }
+                let stt_now = STT_PRESETS.iter().find(|(spec, _)| *spec == st.settings.stt).map(|(_, label)| *label).unwrap_or(st.settings.stt.as_str());
+                let stt_open = st.voice_menu == Some(VoiceMenu::Stt);
+                pick(canvas, x + 12.0, l.stt_pick_y, rw - 24.0, stt_now, stt_open, st.hovered == Some(SetHit::ToggleVoiceMenu(VoiceMenu::Stt)));
+                st.hits.push(x + 12.0, l.stt_pick_y, rw - 24.0, 28.0, SetHit::ToggleVoiceMenu(VoiceMenu::Stt));
+                if stt_open {
+                    for (i, (spec, label)) in STT_PRESETS.iter().enumerate() {
+                        let oy = l.stt_pick_y + 32.0 + i as f32 * VOICE_OPTION_H;
+                        let hit = SetHit::SelectSttPreset((*spec).into());
+                        option(canvas, x + 12.0, oy, rw - 24.0, label, st.settings.stt == *spec, st.hovered == Some(hit.clone()));
+                        st.hits.push(x + 12.0, oy, rw - 24.0, VOICE_OPTION_H - 2.0, hit);
+                    }
+                }
+                canvas.draw_text("Lang:", x + 12.0, l.stt_lang_y, 40.0, 24.0, TypeStyle::Caption, ink2, AlignH::Left, AlignV::Center, false);
                 let mut lx = x + 54.0;
-                for (code, lbl, lw) in langs {
-                    let active = st.settings.stt_language == code;
-                    let fill = if active { palette::CANOPY_SOFT.resolve(dark) } else { palette::SURFACE.resolve(dark).with_alpha(0.75) };
-                    canvas.fill_round_rect(lx, 173.0, lw, 24.0, 6.0, fill);
-                    canvas.stroke_round_rect(lx, 173.0, lw, 24.0, 6.0, if active { palette::CANOPY.resolve(dark) } else { palette::HAIRLINE.resolve(dark) }, if active { 1.25 } else { 0.75 });
-                    canvas.draw_text(lbl, lx + 4.0, 173.0, lw - 8.0, 24.0, TypeStyle::Caption, palette::INK.resolve(dark), AlignH::Center, AlignV::Center, false);
-                    st.hits.push(lx, 173.0, lw, 24.0, SetHit::SelectSttLang(code.into()));
+                for (code, lbl, lw) in [("", "Auto", 52.0_f32), ("en", "English", 62.0_f32), ("zh", "中文", 62.0_f32)] {
+                    chip(canvas, lx, l.stt_lang_y, lw, 24.0, lbl, st.settings.stt_language == code);
+                    st.hits.push(lx, l.stt_lang_y, lw, 24.0, SetHit::SelectSttLang(code.into()));
                     lx += lw + 6.0;
                 }
                 if st.settings.stt == "parakeet:v3" {
                     let act_lbl = if st.speech_status.installed { "Remove ONNX" } else { "Install ONNX" };
-                    paint_secondary_button(canvas, x + rw - 130.0, 173.0, 118.0, 24.0, act_lbl, st.hovered == Some(SetHit::InstallSpeechModel), dark);
-                    st.hits.push(x + rw - 130.0, 173.0, 118.0, 24.0, SetHit::InstallSpeechModel);
-                } else {
-                    let stt_hint = match stt_vendor {
-                        "groq" if has_key => "Groq Whisper Turbo ready",
-                        "groq" => "Click 'Add Groq Key…' or switch to Free Google STT",
-                        "google-free" | "viraj" => "Zero-key SpeechRecognition fallback active",
-                        "whisper-local" => "Local server at 127.0.0.1:8178",
-                        _ => "Ready when matching API key is saved",
-                    };
-                    let stt_col = if has_key || matches!(stt_vendor, "google-free" | "viraj" | "whisper-local") {
-                        palette::LANDED.resolve(dark)
-                    } else {
-                        palette::INK2.resolve(dark)
-                    };
-                    canvas.draw_text(stt_hint, lx + 6.0, 173.0, (x + rw - 12.0) - (lx + 6.0), 24.0, TypeStyle::Caption, stt_col, AlignH::Right, AlignV::Center, false);
+                    paint_secondary_button(canvas, x + rw - 130.0, l.stt_lang_y, 118.0, 24.0, act_lbl, st.hovered == Some(SetHit::InstallSpeechModel), dark);
+                    st.hits.push(x + rw - 130.0, l.stt_lang_y, 118.0, 24.0, SetHit::InstallSpeechModel);
                 }
 
-                // Card 2: Spoken Replies & Viraj Neural TTS (y = 226..442)
-                canvas.fill_round_rect(x, 226.0, rw, 216.0, radius::CARD, palette::SURFACE_SUNKEN.resolve(dark).with_alpha(0.65));
-                canvas.stroke_round_rect(x, 226.0, rw, 216.0, radius::CARD, palette::HAIRLINE.resolve(dark), 0.75);
-                canvas.draw_text("Spoken replies", x + 12.0, 231.0, 260.0, 18.0, TypeStyle::Headline, palette::INK.resolve(dark), AlignH::Left, AlignV::Center, false);
-                canvas.draw_text("Off by default. Answers are always written on screen too.", x + 12.0, 248.0, 300.0, 15.0, TypeStyle::Caption, palette::INK2.resolve(dark), AlignH::Left, AlignV::Center, false);
-
-                let tts_setup_lbl = if st.tts_status.edge_tts { "Edge-TTS Ready ✓" } else { "Setup Edge-TTS" };
-                paint_secondary_button(canvas, x + rw - 188.0, 234.0, 130.0, 24.0, tts_setup_lbl, st.hovered == Some(SetHit::SetupTts), dark);
-                st.hits.push(x + rw - 188.0, 234.0, 130.0, 24.0, SetHit::SetupTts);
-                let sw = paint_canopy_switch(canvas, x + rw - 44.0, 236.0, st.settings.voice_on, dark);
+                // Spoken replies: the switch, the voice, a test, the speed.
+                canvas.fill_round_rect(x, l.tts_y, rw, l.tts_h, radius::CARD, palette::SURFACE_SUNKEN.resolve(dark).with_alpha(0.65));
+                canvas.stroke_round_rect(x, l.tts_y, rw, l.tts_h, radius::CARD, palette::HAIRLINE.resolve(dark), 0.75);
+                canvas.draw_text("Spoken replies", x + 12.0, l.tts_y + 5.0, 260.0, 18.0, TypeStyle::Headline, ink, AlignH::Left, AlignV::Center, false);
+                canvas.draw_text("Off by default. Answers are always written on screen too.", x + 12.0, l.tts_y + 22.0, rw - 80.0, 15.0, TypeStyle::Caption, ink2, AlignH::Left, AlignV::Center, false);
+                let sw = paint_canopy_switch(canvas, x + rw - 44.0, l.tts_y + 10.0, st.settings.voice_on, dark);
                 st.hits.push(sw[0], sw[1], sw[2], sw[3], SetHit::ToggleVoiceOn);
 
-                let engines = [
-                    ("edge", "Edge neural voices"),
-                    ("viraj-server", "Local TTS server"),
-                    ("system", "Windows built-in"),
-                ];
-                for (i, (eid, lbl)) in engines.iter().enumerate() {
-                    let ex = x + 12.0 + i as f32 * (pw + 6.0);
-                    let active = st.settings.tts_engine == *eid;
-                    let fill = if active { palette::CANOPY_SOFT.resolve(dark) } else { palette::SURFACE.resolve(dark).with_alpha(0.75) };
-                    canvas.fill_round_rect(ex, 268.0, pw, 24.0, 6.0, fill);
-                    canvas.stroke_round_rect(ex, 268.0, pw, 24.0, 6.0, if active { palette::CANOPY.resolve(dark) } else { palette::HAIRLINE.resolve(dark) }, if active { 1.25 } else { 0.75 });
-                    canvas.draw_text(lbl, ex + 4.0, 268.0, pw - 8.0, 24.0, TypeStyle::Caption, palette::INK.resolve(dark), AlignH::Center, AlignV::Center, false);
-                    st.hits.push(ex, 268.0, pw, 24.0, SetHit::SelectTtsEngine((*eid).into()));
+                let voices = tts_voices();
+                let voice_now = voices.iter().find(|(id, _)| *id == st.settings.tts_voice).map(|(_, label)| *label).unwrap_or(st.settings.tts_voice.as_str());
+                let voice_open = st.voice_menu == Some(VoiceMenu::Voice);
+                let vw = rw - 24.0 - 78.0;
+                pick(canvas, x + 12.0, l.voice_pick_y, vw, voice_now, voice_open, st.hovered == Some(SetHit::ToggleVoiceMenu(VoiceMenu::Voice)));
+                st.hits.push(x + 12.0, l.voice_pick_y, vw, 28.0, SetHit::ToggleVoiceMenu(VoiceMenu::Voice));
+                paint_primary_button(canvas, x + rw - 82.0, l.voice_pick_y + 1.0, 70.0, 26.0, "▶ Test", st.hovered == Some(SetHit::TestTtsVoice), dark);
+                st.hits.push(x + rw - 82.0, l.voice_pick_y + 1.0, 70.0, 26.0, SetHit::TestTtsVoice);
+                if voice_open {
+                    for (i, (id, label)) in voices.iter().enumerate() {
+                        let oy = l.voice_pick_y + 32.0 + i as f32 * VOICE_OPTION_H;
+                        let hit = SetHit::SelectTtsVoice((*id).into());
+                        option(canvas, x + 12.0, oy, vw, label, st.settings.tts_voice == *id, st.hovered == Some(hit.clone()));
+                        st.hits.push(x + 12.0, oy, vw, VOICE_OPTION_H - 2.0, hit);
+                    }
                 }
-
-                let voices = [
-                    ("en-US-ChristopherNeural", "EN Christopher (US)"),
-                    ("en-US-AriaNeural", "EN Aria (US)"),
-                    ("en-GB-SoniaNeural", "EN Sonia (UK)"),
-                    ("zh-TW-HsiaoChenNeural", "中文 曉臻 (台灣)"),
-                    ("zh-TW-YunJheNeural", "中文 雲哲 (台灣)"),
-                    ("zh-CN-XiaoxiaoNeural", "中文 曉曉"),
-                ];
-                for (i, (vid, lbl)) in voices.iter().enumerate() {
-                    let vx = x + 12.0 + (i % 3) as f32 * (pw + 6.0);
-                    let vy = 298.0 + (i / 3) as f32 * 28.0;
-                    let active = st.settings.tts_voice == *vid;
-                    let fill = if active { palette::CANOPY_SOFT.resolve(dark) } else { palette::SURFACE.resolve(dark).with_alpha(0.75) };
-                    canvas.fill_round_rect(vx, vy, pw, 24.0, 6.0, fill);
-                    canvas.stroke_round_rect(vx, vy, pw, 24.0, 6.0, if active { palette::CANOPY.resolve(dark) } else { palette::HAIRLINE.resolve(dark) }, if active { 1.25 } else { 0.75 });
-                    canvas.draw_text(lbl, vx + 4.0, vy, pw - 8.0, 24.0, TypeStyle::Caption, palette::INK.resolve(dark), AlignH::Center, AlignV::Center, false);
-                    st.hits.push(vx, vy, pw, 24.0, SetHit::SelectTtsVoice((*vid).into()));
-                }
-
-                canvas.draw_text("Voice", x + 12.0, 358.0, 44.0, 26.0, TypeStyle::Caption, palette::INK2.resolve(dark), AlignH::Left, AlignV::Center, false);
-                paint_edit_frame(canvas, x + 58.0, 358.0, rw - 216.0, 26.0, dark);
-                paint_secondary_button(canvas, x + rw - 150.0, 358.0, 62.0, 26.0, "Save", st.hovered == Some(SetHit::ApplyVoiceSpec), dark);
-                st.hits.push(x + rw - 150.0, 358.0, 62.0, 26.0, SetHit::ApplyVoiceSpec);
-                paint_primary_button(canvas, x + rw - 82.0, 358.0, 70.0, 26.0, "▶ Test", st.hovered == Some(SetHit::TestTtsVoice), dark);
-                st.hits.push(x + rw - 82.0, 358.0, 70.0, 26.0, SetHit::TestTtsVoice);
-
-                canvas.draw_text("Speed:", x + 12.0, 390.0, 44.0, 22.0, TypeStyle::Caption, palette::INK2.resolve(dark), AlignH::Left, AlignV::Center, false);
-                let rates = [("-20%", "Slow"), ("+0%", "Normal"), ("+20%", "Fast"), ("+35%", "Rapid")];
-                for (i, (rval, lbl)) in rates.iter().enumerate() {
+                canvas.draw_text("Speed:", x + 12.0, l.rate_y, 44.0, 22.0, TypeStyle::Caption, ink2, AlignH::Left, AlignV::Center, false);
+                for (i, (rval, lbl)) in [("-20%", "Slow"), ("+0%", "Normal"), ("+20%", "Fast"), ("+35%", "Rapid")].iter().enumerate() {
                     let rx = x + 58.0 + i as f32 * 64.0;
-                    let active = st.settings.tts_rate == *rval;
-                    let fill = if active { palette::CANOPY_SOFT.resolve(dark) } else { palette::SURFACE.resolve(dark).with_alpha(0.75) };
-                    canvas.fill_round_rect(rx, 390.0, 58.0, 22.0, 6.0, fill);
-                    canvas.stroke_round_rect(rx, 390.0, 58.0, 22.0, 6.0, if active { palette::CANOPY.resolve(dark) } else { palette::HAIRLINE.resolve(dark) }, if active { 1.25 } else { 0.75 });
-                    canvas.draw_text(lbl, rx + 2.0, 390.0, 54.0, 22.0, TypeStyle::Caption, palette::INK.resolve(dark), AlignH::Center, AlignV::Center, false);
-                    st.hits.push(rx, 390.0, 58.0, 22.0, SetHit::SetTtsRate((*rval).into()));
+                    chip(canvas, rx, l.rate_y, 58.0, 22.0, lbl, st.settings.tts_rate == *rval);
+                    st.hits.push(rx, l.rate_y, 58.0, 22.0, SetHit::SetTtsRate((*rval).into()));
+                }
+                // One line under it: what just happened, or the one thing still
+                // missing (the Edge voices are picked and are not installed).
+                let need_edge = st.settings.voice_on && st.settings.tts_engine == "edge" && !st.tts_status.edge_tts;
+                let note_w = if need_edge { rw - 24.0 - 96.0 } else { rw - 24.0 };
+                if !st.speech_note.is_empty() {
+                    canvas.draw_text(&st.speech_note, x + 12.0, l.note_y, note_w, 22.0, TypeStyle::Caption, palette::LANDED.resolve(dark), AlignH::Left, AlignV::Center, false);
+                } else if need_edge {
+                    canvas.draw_text("The Edge voices are not installed yet.", x + 12.0, l.note_y, note_w, 22.0, TypeStyle::Caption, ink2, AlignH::Left, AlignV::Center, false);
+                }
+                if need_edge {
+                    paint_secondary_button(canvas, x + rw - 100.0, l.note_y, 88.0, 22.0, "Install", st.hovered == Some(SetHit::SetupTts), dark);
+                    st.hits.push(x + rw - 100.0, l.note_y, 88.0, 22.0, SetHit::SetupTts);
                 }
 
-                let note_txt = if !st.speech_note.is_empty() {
-                    st.speech_note.as_str()
-                } else {
-                    st.tts_status.detail.as_str()
-                };
-                if st.settings.tts_engine == "viraj-server" {
-                    canvas.draw_text(note_txt, x + 318.0, 390.0, rw - 330.0, 22.0, TypeStyle::Caption, palette::INK2.resolve(dark), AlignH::Right, AlignV::Center, false);
-                    canvas.draw_text("Server", x + 12.0, 415.0, 46.0, 22.0, TypeStyle::Caption, palette::INK2.resolve(dark), AlignH::Left, AlignV::Center, false);
-                    paint_edit_frame(canvas, x + 60.0, 415.0, rw - 140.0, 22.0, dark);
-                    paint_secondary_button(canvas, x + rw - 72.0, 415.0, 60.0, 22.0, "Apply", st.hovered == Some(SetHit::ApplyTtsServerUrl), dark);
-                    st.hits.push(x + rw - 72.0, 415.0, 60.0, 22.0, SetHit::ApplyTtsServerUrl);
-                } else {
-                    canvas.draw_text(note_txt, x + 12.0, 418.0, rw - 24.0, 18.0, TypeStyle::Caption, palette::LANDED.resolve(dark), AlignH::Left, AlignV::Center, false);
-                }
+                // Advanced: a model or voice typed by name, and the other engines.
+                let adv_lbl = if st.voice_adv { "Advanced  ▾" } else { "Advanced  ▸" };
+                let adv_col = if st.hovered == Some(SetHit::ToggleVoiceAdvanced) { ink } else { ink2 };
+                canvas.draw_text(adv_lbl, x, l.adv_y, 120.0, 22.0, TypeStyle::Label, adv_col, AlignH::Left, AlignV::Center, false);
+                st.hits.push(x, l.adv_y, 120.0, 22.0, SetHit::ToggleVoiceAdvanced);
+                if st.voice_adv {
+                    canvas.draw_text("Model", x + 12.0, l.adv_stt_y, 62.0, 26.0, TypeStyle::Caption, ink2, AlignH::Left, AlignV::Center, false);
+                    paint_edit_frame(canvas, x + 76.0, l.adv_stt_y, rw - 166.0, 26.0, dark);
+                    paint_secondary_button(canvas, x + rw - 82.0, l.adv_stt_y, 70.0, 26.0, "Apply", st.hovered == Some(SetHit::ApplySttSpec), dark);
+                    st.hits.push(x + rw - 82.0, l.adv_stt_y, 70.0, 26.0, SetHit::ApplySttSpec);
 
-                // Shortcuts (y = 450..566)
-                let r1 = ShortcutRecorder::paint_row(canvas, x, 450.0, rw, "Open Freefall", &st.settings.open_hotkey, st.recorder.recording_open, dark);
-                st.hits.push(r1[0], r1[1], r1[2], r1[3], SetHit::RecordOpenHotkey);
-                let r2 = ShortcutRecorder::paint_row(canvas, x, 494.0, rw, "Hold to talk", &st.settings.talk_hotkey, st.recorder.recording_talk, dark);
-                st.hits.push(r2[0], r2[1], r2[2], r2[3], SetHit::RecordTalkHotkey);
-                paint_secondary_button(canvas, x, 540.0, 130.0, 26.0, "Restore Defaults", st.hovered == Some(SetHit::ResetHotkeys), dark);
-                st.hits.push(x, 540.0, 130.0, 26.0, SetHit::ResetHotkeys);
-                if st.recorder.recording_open || st.recorder.recording_talk {
-                    canvas.draw_text("Press new shortcut now, or Esc to cancel.", x + 142.0, 540.0, rw - 142.0, 26.0, TypeStyle::Caption, palette::CANOPY.resolve(dark), AlignH::Left, AlignV::Center, false);
-                    if let Some(ref why) = st.recorder.error {
-                        canvas.draw_text(why, x, 572.0, rw, 34.0, TypeStyle::Caption, palette::INK2.resolve(dark), AlignH::Left, AlignV::Center, true);
+                    let pw = (rw - 24.0 - 12.0) / 3.0;
+                    for (i, (eid, lbl)) in [("edge", "Edge neural voices"), ("viraj-server", "Local TTS server"), ("system", "Windows built-in")].iter().enumerate() {
+                        let ex = x + 12.0 + i as f32 * (pw + 6.0);
+                        chip(canvas, ex, l.adv_engine_y, pw, 24.0, lbl, st.settings.tts_engine == *eid);
+                        st.hits.push(ex, l.adv_engine_y, pw, 24.0, SetHit::SelectTtsEngine((*eid).into()));
+                    }
+
+                    canvas.draw_text("Voice", x + 12.0, l.adv_voice_y, 62.0, 26.0, TypeStyle::Caption, ink2, AlignH::Left, AlignV::Center, false);
+                    paint_edit_frame(canvas, x + 76.0, l.adv_voice_y, rw - 166.0, 26.0, dark);
+                    paint_secondary_button(canvas, x + rw - 82.0, l.adv_voice_y, 70.0, 26.0, "Save", st.hovered == Some(SetHit::ApplyVoiceSpec), dark);
+                    st.hits.push(x + rw - 82.0, l.adv_voice_y, 70.0, 26.0, SetHit::ApplyVoiceSpec);
+
+                    if let Some(uy) = l.adv_url_y {
+                        canvas.draw_text("Server", x + 12.0, uy, 62.0, 26.0, TypeStyle::Caption, ink2, AlignH::Left, AlignV::Center, false);
+                        paint_edit_frame(canvas, x + 76.0, uy, rw - 166.0, 26.0, dark);
+                        paint_secondary_button(canvas, x + rw - 82.0, uy, 70.0, 26.0, "Apply", st.hovered == Some(SetHit::ApplyTtsServerUrl), dark);
+                        st.hits.push(x + rw - 82.0, uy, 70.0, 26.0, SetHit::ApplyTtsServerUrl);
                     }
                 }
             }
@@ -1507,11 +1575,33 @@ extern "system" fn settings_wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam
                         SetHit::ToggleDrawingOn => s.settings.drawing_on = !s.settings.drawing_on,
                         SetHit::ToggleSeeFreefall => s.settings.let_model_see_freefall = !s.settings.let_model_see_freefall,
                         SetHit::SetBuddySpeed(sp) => s.settings.cursor_speed = sp,
-                        SetHit::ToggleVoiceOn => s.settings.voice_on = !s.settings.voice_on,
+                        SetHit::ToggleVoiceOn => {
+                            s.settings.voice_on = !s.settings.voice_on;
+                            // A Chinese interface that still has the first
+                            // English voice: replies are Chinese, so speak them
+                            // with a voice that can.
+                            if s.settings.voice_on && super::i18n::is_chinese() && s.settings.tts_voice == DEFAULT_TTS_VOICE {
+                                s.settings.tts_voice = VOICE_ZH.into();
+                                populate_voice_fields(s);
+                            }
+                            s.speech_note.clear();
+                        }
+                        SetHit::ToggleVoiceMenu(menu) => {
+                            s.voice_menu = if s.voice_menu == Some(menu) { None } else { Some(menu) };
+                            resync = true;
+                            notify = false;
+                        }
+                        SetHit::ToggleVoiceAdvanced => {
+                            s.voice_adv = !s.voice_adv;
+                            resync = true;
+                            notify = false;
+                        }
                         SetHit::SelectSttPreset(spec) => {
                             s.settings.stt = spec.clone();
                             populate_voice_fields(s);
-                            s.speech_note = format!("STT set to {spec}");
+                            s.voice_menu = None;
+                            resync = true;
+                            s.speech_note.clear();
                         }
                         SetHit::ApplySttSpec => {
                             let spec = read_edit_string(s.stt_edit);
@@ -1526,11 +1616,7 @@ extern "system" fn settings_wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam
                         }
                         SetHit::SelectSttLang(lang) => {
                             s.settings.stt_language = lang.clone();
-                            s.speech_note = if lang.is_empty() {
-                                "STT language: Auto-detect (English & Hindi)".into()
-                            } else {
-                                format!("STT language pinned to '{lang}'")
-                            };
+                            s.speech_note.clear();
                         }
                         SetHit::OpenSttKey(vendor) => {
                             s.tab = SettingsTab::BrainKeys;
@@ -1543,12 +1629,14 @@ extern "system" fn settings_wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam
                         SetHit::SelectTtsEngine(engine) => {
                             s.settings.tts_engine = engine.clone();
                             resync = true;
-                            s.speech_note = format!("Spoken reply engine: {engine}");
+                            s.speech_note.clear();
                         }
                         SetHit::SelectTtsVoice(voice) => {
                             s.settings.tts_voice = voice.clone();
                             populate_voice_fields(s);
-                            s.speech_note = format!("Voice selected: {voice}");
+                            s.voice_menu = None;
+                            resync = true;
+                            s.speech_note.clear();
                         }
                         SetHit::ApplyVoiceSpec => {
                             let voice = read_edit_string(s.voice_edit);
@@ -1563,7 +1651,7 @@ extern "system" fn settings_wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam
                         }
                         SetHit::SetTtsRate(rate) => {
                             s.settings.tts_rate = rate.clone();
-                            s.speech_note = format!("Speech speed: {rate}");
+                            s.speech_note.clear();
                         }
                         SetHit::ApplyTtsServerUrl => {
                             let url = read_edit_string(s.tts_url_edit);
@@ -1576,13 +1664,16 @@ extern "system" fn settings_wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam
                             }
                         }
                         SetHit::TestTtsVoice => {
-                            let v_input = read_edit_string(s.voice_edit);
-                            if !v_input.is_empty() {
-                                s.settings.tts_voice = v_input;
-                            }
-                            let u_input = read_edit_string(s.tts_url_edit);
-                            if u_input.starts_with("http://") || u_input.starts_with("https://") {
-                                s.settings.tts_server_url = u_input;
+                            // The typed fields count only while Advanced shows them.
+                            if s.voice_adv {
+                                let v_input = read_edit_string(s.voice_edit);
+                                if !v_input.is_empty() {
+                                    s.settings.tts_voice = v_input;
+                                }
+                                let u_input = read_edit_string(s.tts_url_edit);
+                                if u_input.starts_with("http://") || u_input.starts_with("https://") {
+                                    s.settings.tts_server_url = u_input;
+                                }
                             }
                             let engine = s.settings.tts_engine.clone();
                             let voice = s.settings.tts_voice.clone();
@@ -1590,10 +1681,10 @@ extern "system" fn settings_wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam
                             let url = s.settings.tts_server_url.clone();
                             let hwnd_raw = s.hwnd.0 as isize;
                             s.speech_note = format!("Speaking sample with {voice}…");
-                            let sample = if voice.starts_with("hi-") {
-                                "Namaste! Main Freefall hoon, aapki aawaz aur kaam dono ke liye taiyaar."
+                            let sample = if voice.starts_with("zh-") {
+                                "你好，我是 Freefall。之後的回覆會用這個聲音唸給你聽。"
                             } else {
-                                "Hello from Freefall! Whisper transcription and Viraj neural voices are active."
+                                "Hello, this is Freefall. Replies will be read to you in this voice."
                             };
                             test_speak(sample, &engine, &voice, &rate, &url, move |res| {
                                 let msg = match res {
