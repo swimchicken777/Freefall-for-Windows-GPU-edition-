@@ -23,7 +23,7 @@ pub fn probe_agent_clis() -> Vec<AgentStatus> {
     vec![
         AgentStatus {
             name: "ChatGPT (Codex CLI)",
-            spec: "chatgpt:gpt-5.4",
+            spec: "chatgpt:",
             status: probe_one("codex", &["login", "status"]),
         },
         AgentStatus {
@@ -35,7 +35,9 @@ pub fn probe_agent_clis() -> Vec<AgentStatus> {
 }
 
 fn probe_one(bin: &str, args: &[&str]) -> AgentSignIn {
-    let out = Command::new(bin).args(args).output();
+    use std::os::windows::process::CommandExt;
+    // CREATE_NO_WINDOW: no console window flashes up from the windowless app.
+    let out = Command::new(bin).args(args).creation_flags(0x0800_0000).output();
     let Ok(out) = out else {
         return AgentSignIn::NotInstalled;
     };

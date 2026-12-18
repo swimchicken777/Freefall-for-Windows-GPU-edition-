@@ -1718,7 +1718,8 @@ extern "system" fn settings_wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam
                             notify = false;
                         }
                         SetHit::UseChatGptPlan => {
-                            s.settings.provider = "chatgpt:gpt-5.4".into();
+                            // As upstream: `chatgpt:` = the model Codex itself defaults to.
+                            s.settings.provider = "chatgpt:".into();
                             populate_brain_fields(s);
                             s.brain_note = "Switched to ChatGPT Plan (uses local Codex CLI).".into();
                         }

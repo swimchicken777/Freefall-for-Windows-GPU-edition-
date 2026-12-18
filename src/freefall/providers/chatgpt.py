@@ -41,6 +41,7 @@ import json
 import os
 import re
 import subprocess
+import sys
 from collections import deque
 from glob import glob
 from pathlib import Path
@@ -54,8 +55,8 @@ MAX_LINES_PER_CALL = 24
 MAX_LINE_CHARS = 2000
 
 TOOL_DESCRIPTION = (
-    "Hand Freefall the next command lines to run on the user's Mac. Each string is one command in the "
-    'Freefall grammar from your instructions (for example: press cmd+t, click 412 230, type "hello", '
+    "Hand Freefall the next command lines to run on the user's computer. Each string is one command in the "
+    'Freefall grammar from your instructions (for example: click 412 230, type "hello", '
     'done "summary"). Freefall checks every line with its safety gate before anything happens.'
 )
 TOOL_SPEC: dict[str, Any] = {
@@ -133,9 +134,36 @@ _TRUSTED_GIDS = {0, 80}  # wheel, admin
 _SYSTEM_PATH = ["/usr/bin", "/bin", "/usr/sbin", "/sbin"]
 
 
+_WIN = sys.platform == "win32"
+# No console window for a CLI started from the windowless Windows app.
+_NO_WINDOW = {"creationflags": 0x08000000} if _WIN else {}
+
+
+def exe_name(name: str) -> str:
+    """The file a CLI is on this platform: `codex`, or `codex.exe` on Windows
+    (an npm `.cmd` wrapper is never run: it would go through cmd.exe)."""
+    return f"{name}.exe" if _WIN else name
+
+
 def _candidate_dirs(home: Path) -> list[str]:
     """Where `codex` usually lives. Searched before PATH, so an earlier PATH
     folder cannot shadow a normal install."""
+    if _WIN:
+        local, roaming = home / "AppData" / "Local", home / "AppData" / "Roaming"
+        dirs = [
+            str(local / "Programs" / "OpenAI" / "Codex" / "bin"),
+            str(local / "Microsoft" / "WinGet" / "Links"),
+            str(home / ".local" / "bin"),
+            str(home / ".cargo" / "bin"),
+            str(home / ".bun" / "bin"),
+            str(home / ".volta" / "bin"),
+        ]
+        # An npm install keeps the real program under node_modules; its
+        # `codex.cmd` beside npm is a wrapper Freefall does not run.
+        npm = roaming / "npm" / "node_modules" / "@openai"
+        found = glob(str(npm / "**" / "codex.exe"), recursive=True)
+        dirs += sorted({os.path.dirname(f) for f in found}, reverse=True)
+        return dirs
     dirs = [
         str(home / ".local/bin"),
         "/opt/homebrew/bin",
@@ -150,8 +178,8 @@ def _candidate_dirs(home: Path) -> list[str]:
 
 
 def ownership_issue() -> str | None:
-    """Windows needs a native ownership check before we can trust a CLI."""
-    if not hasattr(os, "getuid"):
+    """Set where no ownership check exists (neither POSIX owners nor Windows ACLs)."""
+    if not hasattr(os, "getuid") and not _WIN:
         return (
             "Freefall could not find a trusted Codex CLI because file ownership checks "
             "are unavailable on this platform. Choose another provider."
@@ -163,6 +191,10 @@ def _safe_owner(path: Path) -> bool:
     """Owned by root or this user, not writable by others (or by a group that is not wheel/admin)."""
     if ownership_issue():
         return False
+    if _WIN:
+        from . import _win_acl
+
+        return _win_acl.safe_owner(path)
     try:
         st = path.stat()
     except OSError:
@@ -225,7 +257,7 @@ def find_codex(config: Any = None, env: dict[str, str] | None = None, home: Path
         if folder in seen or not _safe_owner(Path(folder)):
             continue
         seen.add(folder)
-        found = trusted_executable(os.path.join(folder, "codex"))
+        found = trusted_executable(os.path.join(folder, exe_name("codex")))
         if found:
             return found
     return None
@@ -254,6 +286,35 @@ _ENV_KEEP = {
     "all_proxy",
     "__CF_USER_TEXT_ENCODING",
 }
+# Windows: where the profile, temp and system folders are (names compare
+# without case there). Still no API keys.
+_ENV_KEEP_WIN = {
+    "USERPROFILE",
+    "HOMEDRIVE",
+    "HOMEPATH",
+    "APPDATA",
+    "LOCALAPPDATA",
+    "PROGRAMDATA",
+    "SYSTEMROOT",
+    "SYSTEMDRIVE",
+    "WINDIR",
+    "TEMP",
+    "TMP",
+    "USERNAME",
+    "USERDOMAIN",
+    "COMPUTERNAME",
+    "COMSPEC",
+    "PATHEXT",
+    "NUMBER_OF_PROCESSORS",
+    "PROCESSOR_ARCHITECTURE",
+} | {k.upper() for k in _ENV_KEEP}
+
+
+def _system_path(env: dict[str, str]) -> list[str]:
+    if not _WIN:
+        return _SYSTEM_PATH
+    root = next((v for k, v in env.items() if k.upper() == "SYSTEMROOT"), "") or r"C:\Windows"
+    return [os.path.join(root, "System32"), root]
 
 
 def child_env(codex: str, env: dict[str, str] | None = None, home: Path | None = None) -> dict[str, str]:
@@ -261,12 +322,15 @@ def child_env(codex: str, env: dict[str, str] | None = None, home: Path | None =
     `codex` was found, where it really lives (an npm install runs
     `#!/usr/bin/env node`), the usual install folders and the system ones."""
     env = os.environ if env is None else env
-    out = {k: v for k, v in env.items() if k in _ENV_KEEP or k.startswith("LC_")}
+    if _WIN:
+        out = {k: v for k, v in env.items() if k.upper() in _ENV_KEEP_WIN}
+    else:
+        out = {k: v for k, v in env.items() if k in _ENV_KEEP or k.startswith("LC_")}
     folders = [
         os.path.dirname(codex),
         os.path.dirname(os.path.realpath(codex)),
         *_candidate_dirs(home or Path.home()),
-        *_SYSTEM_PATH,
+        *_system_path(env),
     ]
     path: list[str] = []
     for f in folders:
@@ -288,6 +352,9 @@ def _run(argv: list[str], timeout: float = 15) -> subprocess.CompletedProcess | 
             stdin=subprocess.DEVNULL,
             env=child_env(argv[0]),
             cwd=str(Path.home()),
+            encoding="utf-8",
+            errors="replace",
+            **_NO_WINDOW,
         )
     except (OSError, subprocess.SubprocessError):
         return None
@@ -456,6 +523,7 @@ class ProcessTransport(Transport):
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.PIPE,
                 limit=32 * 1024 * 1024,
+                **_NO_WINDOW,
             )
         except OSError as exc:
             raise ProviderError(f"could not start the Codex CLI ({exc.strerror or exc})") from exc
