@@ -68,6 +68,50 @@ pub enum PopoverAction {
 pub enum PopoverHostEvent {
     Action(PopoverAction),
     DraftChanged(String),
+    /// The user dragged the window: its new top-left corner.
+    Moved(i32, i32),
+}
+
+thread_local! {
+    /// Where the user left the window; None = the corner above the tray.
+    static SAVED_POS: std::cell::Cell<Option<(i32, i32)>> = const { std::cell::Cell::new(None) };
+}
+
+pub fn set_saved_pos(pos: Option<(i32, i32)>) {
+    SAVED_POS.with(|c| c.set(pos));
+}
+
+/// The work area of the screen a window of this size at `pos` is on (the
+/// nearest one when it is on none: a screen that was unplugged).
+fn work_area_at(x: i32, y: i32, w: i32, h: i32) -> RECT {
+    use windows::Win32::Graphics::Gdi::{GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromRect};
+    let rc = RECT { left: x, top: y, right: x + w, bottom: y + h };
+    let mut mi = MONITORINFO { cbSize: std::mem::size_of::<MONITORINFO>() as u32, ..Default::default() };
+    unsafe {
+        let mon = MonitorFromRect(&rc, MONITOR_DEFAULTTONEAREST);
+        if GetMonitorInfoW(mon, &mut mi).as_bool() && mi.rcWork.right > mi.rcWork.left {
+            return mi.rcWork;
+        }
+    }
+    work_area()
+}
+
+/// Where the window goes for height `h`: where the user dragged it, kept
+/// whole on its screen, else the corner above the tray.
+fn place(h: i32) -> (i32, i32) {
+    match SAVED_POS.with(|c| c.get()) {
+        Some((x, y)) => {
+            let wa = work_area_at(x, y, POPOVER_WIDTH, h);
+            (
+                x.clamp(wa.left, (wa.right - POPOVER_WIDTH).max(wa.left)),
+                y.clamp(wa.top, (wa.bottom - h).max(wa.top)),
+            )
+        }
+        None => {
+            let wa = work_area();
+            ((wa.right - POPOVER_WIDTH - 12).max(wa.left + 8), (wa.bottom - h - 12).max(wa.top + 8))
+        }
+    }
 }
 
 struct PopoverUi {
@@ -276,11 +320,13 @@ pub fn update_popover(snap: PopoverSnapshot) {
     unsafe {
         let mut rc = RECT::default();
         let _ = windows::Win32::UI::WindowsAndMessaging::GetWindowRect(hwnd, &mut rc);
-        let wa = work_area();
         let cur_h = rc.bottom - rc.top;
         if (cur_h - target_h).abs() > 2 {
+            // Grow or shrink where the window is (the screen it is on), and
+            // only move it as far as needed to keep it whole on that screen.
+            let wa = work_area_at(rc.left, rc.top, POPOVER_WIDTH, cur_h);
             let new_y = rc.top.min((wa.bottom - target_h - 12).max(wa.top + 8));
-            let new_x = rc.left.clamp(wa.left + 8, (wa.right - POPOVER_WIDTH - 12).max(wa.left + 8));
+            let new_x = rc.left.clamp(wa.left, (wa.right - POPOVER_WIDTH).max(wa.left));
             let _ = SetWindowPos(hwnd, None, new_x, new_y, POPOVER_WIDTH, target_h, SWP_NOACTIVATE);
         }
         let _ = SetWindowPos(edit_hwnd, None, 52, edit_y, POPOVER_WIDTH - 76 - 96, 22, SWP_NOACTIVATE);
@@ -307,11 +353,12 @@ pub fn toggle_popover() {
             let mut rc = RECT::default();
             let _ = windows::Win32::UI::WindowsAndMessaging::GetWindowRect(hwnd, &mut rc);
             let h = (rc.bottom - rc.top).clamp(320, (wa.bottom - wa.top - 20).max(320));
+            let (x, y) = place(h);
             let _ = SetWindowPos(
                 hwnd,
                 None,
-                (wa.right - POPOVER_WIDTH - 12).max(wa.left + 8),
-                (wa.bottom - h - 12).max(wa.top + 8),
+                x,
+                y,
                 POPOVER_WIDTH,
                 h,
                 SWP_SHOWWINDOW,
@@ -885,6 +932,24 @@ extern "system" fn popover_wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam:
             let hit = POP.with(|c| c.borrow().as_ref().and_then(|u| u.hits.hit(x, y)));
             if let Some(act) = hit {
                 emit(PopoverHostEvent::Action(act));
+                return LRESULT(0);
+            }
+            // Anywhere that is not a control drags the window. Windows runs
+            // the move itself (WM_NCLBUTTONDOWN on the caption returns when
+            // the button is released); POP is not borrowed meanwhile.
+            unsafe {
+                use windows::Win32::UI::Input::KeyboardAndMouse::ReleaseCapture;
+                use windows::Win32::UI::WindowsAndMessaging::{GetWindowRect, HTCAPTION, WM_NCLBUTTONDOWN};
+                let mut before = RECT::default();
+                let _ = GetWindowRect(hwnd, &mut before);
+                let _ = ReleaseCapture();
+                SendMessageW(hwnd, WM_NCLBUTTONDOWN, Some(WPARAM(HTCAPTION as usize)), Some(LPARAM(0)));
+                let mut after = RECT::default();
+                let _ = GetWindowRect(hwnd, &mut after);
+                if (after.left, after.top) != (before.left, before.top) {
+                    set_saved_pos(Some((after.left, after.top)));
+                    emit(PopoverHostEvent::Moved(after.left, after.top));
+                }
             }
             LRESULT(0)
         }

@@ -352,6 +352,9 @@ pub struct Settings {
     pub app_notes: bool,
     #[serde(default)]
     pub base_urls: BTreeMap<String, String>,
+    /// Where the user dragged the ask window (its top-left corner); None =
+    /// the corner above the tray.
+    pub popover_pos: Option<(i32, i32)>,
 }
 
 impl Default for Settings {
@@ -396,6 +399,7 @@ impl Default for Settings {
             live_provider: "gemini-live:gemini-4-live".into(),
             app_notes: true,
             base_urls: BTreeMap::new(),
+            popover_pos: None,
         }
     }
 }

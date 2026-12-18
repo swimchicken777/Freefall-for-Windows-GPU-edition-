@@ -187,6 +187,7 @@ pub fn run_ui() -> i32 {
         if let Err(e) = create_popover(|ev| handle_popover_event(ev)) {
             eprintln!("popover failed: {e}");
         }
+        popover::set_saved_pos(state.settings.popover_pos);
         popover::set_visible_to_capture(state.settings.let_model_see_freefall);
 
         let open_demo = args.iter().any(|a| a == "--demo");
@@ -443,6 +444,14 @@ fn toggle_mic() {
 
 fn handle_popover_event(ev: PopoverHostEvent) {
     match ev {
+        PopoverHostEvent::Moved(x, y) => {
+            APP.with(|c| {
+                if let Some(ref mut ctrl) = *c.borrow_mut() {
+                    ctrl.state.settings.popover_pos = Some((x, y));
+                    ctrl.state.save_settings();
+                }
+            });
+        }
         PopoverHostEvent::DraftChanged(txt) => {
             APP.with(|c| {
                 if let Some(ref mut ctrl) = *c.borrow_mut() {
@@ -667,7 +676,11 @@ fn trigger_settings_tab(initial_tab: Option<SettingsTab>) {
                     if let Some(ref mut ctrl) = *c.borrow_mut() {
                         let old_open = ctrl.state.settings.open_hotkey.clone();
                         let old_talk = ctrl.state.settings.talk_hotkey.clone();
+                        // The settings window holds a copy from when it opened:
+                        // where the ask window was dragged since then stays.
+                        let pos = ctrl.state.settings.popover_pos;
                         ctrl.state.settings = new_settings;
+                        ctrl.state.settings.popover_pos = pos;
                         ctrl.state.save_settings();
                         if ctrl.state.settings.open_hotkey != old_open {
                             let _ = register_global(ctrl.msg_hwnd, HOTKEY_OPEN_ID, &ctrl.state.settings.open_hotkey);
