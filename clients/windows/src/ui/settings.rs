@@ -988,8 +988,12 @@ fn paint_settings(canvas: &Canvas, w: f32, h: f32) {
                     paint_secondary_button(canvas, x + rw - 84.0, dy - 1.0, 72.0, 26.0, "Apply", st.hovered == Some(SetHit::SetDecider(1)), dark);
                     st.hits.push(x + rw - 84.0, dy - 1.0, 72.0, 26.0, SetHit::SetDecider(1));
                 } else {
-                    let d = st.settings.decider.strip_prefix("structured:").unwrap_or(&st.settings.decider);
-                    canvas.draw_text(d, x + 284.0, dy, rw - 296.0, 24.0, TypeStyle::Caption, ink2, AlignH::Left, AlignV::Center, false);
+                    // What Auto is right now: it follows the model and whether an
+                    // OpenAI key is saved. Plain ink: it is in use, not switched off.
+                    let auto = local_model::decider_for(&st.settings.provider, KeyStore::default_store().has("openai"));
+                    let d = auto.strip_prefix("structured:").unwrap_or(&auto);
+                    let shown = if d == "local" { "local rules (no OpenAI key)" } else { d };
+                    canvas.draw_text(shown, x + 284.0, dy, rw - 296.0, 24.0, TypeStyle::Callout, ink, AlignH::Left, AlignV::Center, false);
                 }
 
                 // Card 2: API keys. The chosen provider's key first, then the

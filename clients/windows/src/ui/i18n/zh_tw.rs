@@ -274,6 +274,7 @@ pub const TABLE: &[(&str, &str)] = &[
     ("Always allow", "一律允許"),
     ("Just this once", "僅這一次"),
     ("Provider", "供應商"),
+    ("local rules (no OpenAI key)", "本機規則（尚未設定 OpenAI 金鑰）"),
     ("Default", "預設"),
     ("ChatGPT plan (no API key)", "ChatGPT 方案（不需要 API 金鑰）"),
     ("Type one", "用輸入的"),
