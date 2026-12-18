@@ -16,7 +16,7 @@ const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 /// a build made by hand, and names the release it leads to.
 pub const EDITION_VERSION: &str = match option_env!("FREEFALL_EDITION_VERSION") {
     Some(v) => v,
-    None => "0.1.7-dev",
+    None => "0.1.8-dev",
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
