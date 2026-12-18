@@ -979,6 +979,32 @@ class ChatGPTProvider:
             await client.reply(msg, error={"code": -32601, "message": "not supported by Freefall"})
 
 
+async def list_models(provider: "ChatGPTProvider") -> list[dict]:
+    """The models the signed-in plan offers, as the Codex CLI itself lists them
+    (`model/list` on the same locked-down app-server): id, name, whether it is
+    Codex's default. Only models that take images, which Freefall needs; hidden
+    ones are left out. Nothing about the account is read or returned."""
+    client = await provider._client()
+    out: list[dict] = []
+    cursor = None
+    for _ in range(10):  # pages; a plan lists a handful
+        reply = await client.request("model/list", {"cursor": cursor} if cursor else {}, timeout=30)
+        if not isinstance(reply, dict):
+            break
+        for m in reply.get("data") or []:
+            if not isinstance(m, dict) or m.get("hidden") or not isinstance(m.get("model") or m.get("id"), str):
+                continue
+            if "image" not in (m.get("inputModalities") or ["image"]):
+                continue
+            mid = m.get("model") or m.get("id")
+            name = m.get("displayName") if isinstance(m.get("displayName"), str) else mid
+            out.append({"id": mid, "name": name, "default": m.get("isDefault") is True})
+        cursor = reply.get("nextCursor")
+        if not cursor:
+            break
+    return out
+
+
 def create(model: str, config: Any) -> ChatGPTProvider:
     data_dir = Path(getattr(config, "data_dir", "") or Path.home() / ".freefall").expanduser()
     return ChatGPTProvider(

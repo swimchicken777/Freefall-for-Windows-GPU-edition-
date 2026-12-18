@@ -1223,6 +1223,8 @@ def cmd_models(args) -> int:
     from . import catalog
 
     cfg = _config_from_args(args)
+    if args.catalog_vendor == "chatgpt":
+        return _chatgpt_models(cfg, args.json)
     try:
         cat = catalog.load(args.catalog_vendor, cfg, refresh=args.refresh)
     except (catalog.CatalogError, ValueError) as exc:
@@ -1243,6 +1245,31 @@ def cmd_models(args) -> int:
         print(f"  {cat.vendor}:{m.id:<48} {caps:<13}{mark}")
     if not args.vision or not args.tools:
         print(f"Freefall needs both: freefall models --provider {cat.vendor} --vision --tools")
+    return 0
+
+
+def _chatgpt_models(cfg, as_json: bool) -> int:
+    """The models of the signed-in ChatGPT plan, asked of the user's own Codex
+    CLI (no key, nothing about the account)."""
+    from .providers import ProviderError, chatgpt, get_provider
+
+    async def go():
+        try:
+            return await chatgpt.list_models(get_provider("chatgpt:", cfg))
+        finally:
+            await chatgpt.close_all()
+
+    try:
+        models = asyncio.run(go())
+    except (ProviderError, OSError, ValueError) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
+    if as_json:
+        print(json.dumps({"vendor": "chatgpt", "models": models}, indent=1))
+        return 0
+    print(f"chatgpt models: {len(models)} (from the Codex CLI, for the signed-in plan)")
+    for m in models:
+        print(f"  chatgpt:{m['id']:<32} {m['name']}{'  (Codex default)' if m['default'] else ''}")
     return 0
 
 
@@ -1323,7 +1350,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     m = sub.add_parser("models", help="list a provider's public models (OpenRouter, Vercel AI Gateway); no key is sent")
     m.add_argument("--config", help="TOML config path")
-    m.add_argument("--provider", dest="catalog_vendor", required=True, choices=["openrouter", "vercel"])
+    m.add_argument("--provider", dest="catalog_vendor", required=True, choices=["openrouter", "vercel", "chatgpt"])
     m.add_argument("--vision", action="store_true", help="only models that take images")
     m.add_argument("--tools", action="store_true", help="only models that call tools")
     m.add_argument("--json", action="store_true", help="machine-readable output (for the app's model picker)")

@@ -178,6 +178,8 @@ enum SetHit {
     ToggleVoiceMenu(VoiceMenu),
     ToggleVoiceAdvanced,
     ToggleProviderMenu,
+    TogglePlanModelMenu,
+    SelectPlanModel(String),
     DeciderType,
 }
 
@@ -337,6 +339,8 @@ struct SettingsUi {
     advanced: bool,
     /// Models page: the provider chooser is open.
     provider_menu: bool,
+    /// Models page, ChatGPT plan: the model chooser is open.
+    plan_model_menu: bool,
     /// Models page: the decision model's field is showing ("Type one").
     decider_typing: bool,
     voice_menu: Option<VoiceMenu>,
@@ -513,6 +517,7 @@ pub fn open_settings_at(settings: Settings, initial_tab: Option<SettingsTab>, cb
                     local_tier: local_model::Tier::Fast,
                     advanced: false,
                     provider_menu: false,
+                    plan_model_menu: false,
                     decider_typing: false,
                     voice_menu: None,
                     voice_adv: false,
@@ -545,8 +550,18 @@ pub fn open_settings_at(settings: Settings, initial_tab: Option<SettingsTab>, cb
 /// the Models page offers the ChatGPT plan only when Codex is there.
 fn refresh_codex_async(hwnd: HWND) {
     let raw = hwnd.0 as isize;
-    chatgpt_plan::refresh(move || unsafe {
-        let _ = InvalidateRect(Some(HWND(raw as *mut _)), None, false);
+    chatgpt_plan::refresh(move || {
+        unsafe {
+            let _ = InvalidateRect(Some(HWND(raw as *mut _)), None, false);
+        }
+        // Signed in: ask Codex which models the plan offers, for the chooser.
+        if chatgpt_plan::state() == CodexSignIn::SignedIn
+            && let Some(py) = find_python_for_brain()
+        {
+            chatgpt_plan::refresh_models(py, move || unsafe {
+                let _ = InvalidateRect(Some(HWND(raw as *mut _)), None, false);
+            });
+        }
     });
 }
 
@@ -666,13 +681,16 @@ fn sync_child_controls(st: &SettingsUi) {
             let _ = ShowWindow(eh, if vis { SW_SHOW } else { SW_HIDE });
         };
         // Card 1 in BrainKeys starts at y=44
-        let ml = models_layout(st.provider_menu);
+        let ml = models_layout_now(st);
+        // The ChatGPT plan picks its model from a list: no field to type in.
+        let plan_on = split_provider_spec(&st.settings.provider).0 == "chatgpt";
         let (model_y, keys_y, adv_y) = (ml.model_y as i32, ml.keys_y as i32, ml.adv_y as i32);
         let adv = is_brain && st.advanced;
         // The decision model's field shows only while one is typed in.
         let typing = is_brain && (st.decider_typing || st.settings.decider_manual);
-        move_edit(st.model_edit, x + 98, model_y + 3, rw - 194, 22, is_brain);
-        move_edit(st.decider_edit, x + 282, model_y + 37, rw - 282 - 94, 22, typing);
+        let dec_y = (ml.keys_y - 42.0) as i32;
+        move_edit(st.model_edit, x + 98, model_y + 3, rw - 194, 22, is_brain && !plan_on);
+        move_edit(st.decider_edit, x + 282, dec_y + 1, rw - 282 - 94, 22, typing);
         move_edit(st.url_edit, x + 98, adv_y + 39, rw - 258, 22, adv);
         move_edit(st.brain_edit, x + 98, adv_y + 71, rw - 194, 22, adv);
 
@@ -717,13 +735,23 @@ struct ModelsLayout {
     adv_y: f32,
 }
 
-fn models_layout(menu_open: bool) -> ModelsLayout {
-    let list = if menu_open { 4.0 + MODEL_PRESETS.len() as f32 * VOICE_OPTION_H } else { 0.0 };
+/// `provider_rows`, `model_rows`: the lines of an open chooser, 0 when closed.
+fn models_layout(provider_rows: usize, model_rows: usize) -> ModelsLayout {
+    let list = |n: usize| if n > 0 { 4.0 + n as f32 * VOICE_OPTION_H } else { 0.0 };
     let pick_y = 78.0;
-    let model_y = pick_y + 36.0 + list;
-    let keys_y = model_y + 78.0; // the model line, then the "Checked by" line
+    let model_y = pick_y + 36.0 + list(provider_rows);
+    let keys_y = model_y + 78.0 + list(model_rows); // the model line, then the "Checked by" line
     let local_y = keys_y + 154.0;
     ModelsLayout { pick_y, model_y, keys_y, local_y, adv_y: local_y + 90.0 }
+}
+
+/// The layout for the page as it is now.
+fn models_layout_now(st: &SettingsUi) -> ModelsLayout {
+    let plan = chatgpt_plan::state() == CodexSignIn::SignedIn;
+    let plan_on = split_provider_spec(&st.settings.provider).0 == "chatgpt";
+    let provider_rows = if st.provider_menu { MODEL_PRESETS.len() + plan as usize } else { 0 };
+    let model_rows = if st.plan_model_menu && plan_on { 1 + chatgpt_plan::models().len() } else { 0 };
+    models_layout(provider_rows, model_rows)
 }
 
 /// A key vendor's name as the Models page shows it.
@@ -835,14 +863,14 @@ fn paint_settings(canvas: &Canvas, w: f32, h: f32) {
 
                 let ink = palette::INK.resolve(dark);
                 let ink2 = palette::INK2.resolve(dark);
-                let l = models_layout(st.provider_menu);
+                let l = models_layout_now(st);
                 let (cur_v, _) = split_provider_spec(&st.settings.provider);
                 let local_on = local_model::Tier::ALL.iter().any(|t| st.settings.provider == t.provider());
                 let plan_on = cur_v == "chatgpt";
 
                 // Card 1: the model. One chooser for the provider, the model's
                 // name, and what checks it.
-                card(46.0, l.model_y + 70.0 - 46.0, false);
+                card(46.0, l.keys_y - 8.0 - 46.0, false);
                 canvas.draw_text("Cloud model", x + 12.0, 52.0, 150.0, 20.0, TypeStyle::Headline, ink, AlignH::Left, AlignV::Center, false);
                 // The ChatGPT plan (no API key), as upstream: offered only when
                 // the Codex CLI is installed, and says so when it is not signed in.
@@ -881,10 +909,16 @@ fn paint_settings(canvas: &Canvas, w: f32, h: f32) {
                 canvas.draw_text(if open { "▴" } else { "▾" }, px + pw - 28.0, l.pick_y, 20.0, 28.0, TypeStyle::Body, ink2, AlignH::Center, AlignV::Center, false);
                 st.hits.push(px, l.pick_y, pw, 28.0, SetHit::ToggleProviderMenu);
                 if open {
-                    for (i, (spec, name)) in MODEL_PRESETS.iter().enumerate() {
+                    // The ChatGPT plan first, when Codex is signed in; then the API providers.
+                    let mut rows: Vec<(SetHit, &str, bool)> = Vec::new();
+                    if chatgpt_plan::state() == CodexSignIn::SignedIn {
+                        rows.push((SetHit::UseChatGptPlan, "ChatGPT plan (no API key)", plan_on));
+                    }
+                    for (spec, name) in MODEL_PRESETS {
+                        rows.push((SetHit::SelectPreset((*spec).into()), name, split_provider_spec(spec).0 == cur_v));
+                    }
+                    for (i, (hit, name, active)) in rows.into_iter().enumerate() {
                         let oy = l.pick_y + 32.0 + i as f32 * VOICE_OPTION_H;
-                        let hit = SetHit::SelectPreset((*spec).into());
-                        let active = split_provider_spec(spec).0 == cur_v;
                         let hov = st.hovered == Some(hit.clone());
                         if active || hov {
                             let fill = if active { palette::CANOPY_SOFT.resolve(dark) } else { palette::SURFACE.resolve(dark) };
@@ -896,13 +930,53 @@ fn paint_settings(canvas: &Canvas, w: f32, h: f32) {
                 }
                 let model_y = l.model_y;
                 canvas.draw_text("Model", x + 12.0, model_y - 1.0, 82.0, 30.0, TypeStyle::Caption, ink2, AlignH::Left, AlignV::Center, false);
-                paint_edit_frame(canvas, x + 94.0, model_y, rw - 186.0, 28.0, dark);
-                // The page's one main action.
-                paint_primary_button(canvas, x + rw - 84.0, model_y + 1.0, 72.0, 26.0, "Apply", st.hovered == Some(SetHit::ApplyModelSpec), dark);
-                st.hits.push(x + rw - 84.0, model_y + 1.0, 72.0, 26.0, SetHit::ApplyModelSpec);
+                if plan_on {
+                    // The plan's models as Codex lists them: picked, never typed.
+                    // "Default" is `chatgpt:`, the model Codex itself would use.
+                    let plan_models = chatgpt_plan::models();
+                    let (_, cur_m) = split_provider_spec(&st.settings.provider);
+                    let default_lbl = match plan_models.iter().find(|m| m.default) {
+                        Some(m) => format!("{} ({})", super::i18n::tr("Default"), m.name),
+                        None => super::i18n::tr("Default").to_string(),
+                    };
+                    let now = if cur_m.is_empty() || cur_m == "default" {
+                        default_lbl.clone()
+                    } else {
+                        plan_models.iter().find(|m| m.id == cur_m).map(|m| m.name.clone()).unwrap_or_else(|| cur_m.to_string())
+                    };
+                    let mopen = st.plan_model_menu;
+                    let mhov = st.hovered == Some(SetHit::TogglePlanModelMenu);
+                    canvas.fill_round_rect(px, model_y, pw, 28.0, 6.0, palette::SURFACE.resolve(dark).with_alpha(if mhov || mopen { 1.0 } else { 0.75 }));
+                    canvas.stroke_round_rect(px, model_y, pw, 28.0, 6.0, if mopen { palette::CANOPY.resolve(dark) } else { palette::HAIRLINE.resolve(dark) }, if mopen { 1.25 } else { 0.75 });
+                    canvas.draw_text(&now, px + 10.0, model_y, pw - 40.0, 28.0, TypeStyle::Body, ink, AlignH::Left, AlignV::Center, false);
+                    canvas.draw_text(if mopen { "▴" } else { "▾" }, px + pw - 28.0, model_y, 20.0, 28.0, TypeStyle::Body, ink2, AlignH::Center, AlignV::Center, false);
+                    st.hits.push(px, model_y, pw, 28.0, SetHit::TogglePlanModelMenu);
+                    if mopen {
+                        let mut rows: Vec<(String, String, bool)> = vec![(String::new(), default_lbl, cur_m.is_empty() || cur_m == "default")];
+                        for m in &plan_models {
+                            rows.push((m.id.clone(), m.name.clone(), m.id == cur_m));
+                        }
+                        for (i, (id, name, active)) in rows.into_iter().enumerate() {
+                            let oy = model_y + 32.0 + i as f32 * VOICE_OPTION_H;
+                            let hit = SetHit::SelectPlanModel(id);
+                            let hov = st.hovered == Some(hit.clone());
+                            if active || hov {
+                                let fill = if active { palette::CANOPY_SOFT.resolve(dark) } else { palette::SURFACE.resolve(dark) };
+                                canvas.fill_round_rect(px, oy, pw, VOICE_OPTION_H - 2.0, 6.0, fill);
+                            }
+                            canvas.draw_text(&name, px + 10.0, oy, pw - 20.0, VOICE_OPTION_H - 2.0, TypeStyle::Callout, ink, AlignH::Left, AlignV::Center, false);
+                            st.hits.push(px, oy, pw, VOICE_OPTION_H - 2.0, hit);
+                        }
+                    }
+                } else {
+                    paint_edit_frame(canvas, x + 94.0, model_y, rw - 186.0, 28.0, dark);
+                    // The page's one main action.
+                    paint_primary_button(canvas, x + rw - 84.0, model_y + 1.0, 72.0, 26.0, "Apply", st.hovered == Some(SetHit::ApplyModelSpec), dark);
+                    st.hits.push(x + rw - 84.0, model_y + 1.0, 72.0, 26.0, SetHit::ApplyModelSpec);
+                }
                 // The decision model: checks each risky step and whether the task
                 // is done. Automatic says which one it is; "Type one" shows a field.
-                let dy = model_y + 36.0;
+                let dy = l.keys_y - 42.0;
                 let typing = st.decider_typing || st.settings.decider_manual;
                 canvas.draw_text("Checked by", x + 12.0, dy, 82.0, 24.0, TypeStyle::Caption, ink2, AlignH::Left, AlignV::Center, false);
                 chip(x + 94.0, dy, 76.0, "Auto", !typing, st.hovered == Some(SetHit::SetDecider(0)));
@@ -1508,8 +1582,25 @@ extern "system" fn settings_wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam
                         }
                         SetHit::ToggleProviderMenu => {
                             s.provider_menu = !s.provider_menu;
+                            s.plan_model_menu = false;
                             resync = true;
                             notify = false;
+                        }
+                        SetHit::TogglePlanModelMenu => {
+                            s.plan_model_menu = !s.plan_model_menu;
+                            s.provider_menu = false;
+                            resync = true;
+                            notify = false;
+                        }
+                        SetHit::SelectPlanModel(id) => {
+                            // An id Codex listed, or empty for Codex's own default.
+                            let spec = format!("{}{id}", chatgpt_plan::SPEC);
+                            s.settings.provider = spec.clone();
+                            s.plan_model_menu = false;
+                            populate_brain_fields(s);
+                            resync = true;
+                            s.key_note.clear();
+                            s.brain_note = format!("Selected {spec}");
                         }
                         SetHit::DeciderType => {
                             // Shows the field; nothing changes until Apply.
@@ -1578,6 +1669,7 @@ extern "system" fn settings_wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam
                             }
                             s.local_note.clear();
                             s.provider_menu = false;
+                            s.plan_model_menu = false;
                             s.selected_vendor = vendor_for_provider(&spec);
                             populate_brain_fields(s);
                             resync = true;
@@ -1911,7 +2003,9 @@ extern "system" fn settings_wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam
                             if !s.settings.decider_manual {
                                 s.settings.decider = local_model::decider_for(chatgpt_plan::SPEC, KeyStore::default_store().has("openai"));
                             }
+                            s.provider_menu = false;
                             populate_brain_fields(s);
+                            resync = true;
                             s.key_note.clear();
                             s.brain_note = "Planning with your ChatGPT plan, through the Codex CLI. No API key needed.".into();
                         }
